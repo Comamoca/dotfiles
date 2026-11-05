@@ -539,7 +539,7 @@ mismatches, which is the finding recorded above, not a gap in the check.
 - Helpers: `.agents/skills/verify-omniroute-combos/run-checks.sh` (driver and
   hand-pinned cases), `.agents/skills/verify-omniroute-combos/spec.jq`
   (independent specification).
-- Sync commit: `516083b8afab6238ea598d3e2b266a5f6f1b6f84`
+- Sync commit: `5740206f029a49d74f720fe98170c7d67c1e1efd` (measured with e2e.sh 125 PASS / ALL PASS and run-checks.sh 821 cases 0 mismatch)
 
 The sync commit records the product revision this coverage was last confirmed
 against. Move it forward **only after** re-running `run-checks.sh` against the
