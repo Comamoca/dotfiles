@@ -37,7 +37,7 @@ Useful variants:
 bash .agents/skills/verify-omniroute-combos/run-checks.sh --verbose  # ~10s, one line per case
 bash .agents/skills/verify-omniroute-combos/run-checks.sh --deep     # ~20s, 1435 cases
 bash .agents/skills/verify-omniroute-combos/run-checks.sh --product /tmp/variant  # check a modified copy
-bash .agents/skills/verify-omniroute-combos/e2e.sh              # ~15s, full end-to-end: 19 scenarios incl. unreachable-server, --print, 6-way concurrent storm (see "Write side")
+bash .agents/skills/verify-omniroute-combos/e2e.sh              # ~15s, full end-to-end: 20 scenarios incl. unreachable-server, --print, 6-way concurrent storm, malformed-body guard (see "Write side")
 ```
 
 `--product` is what makes the check testable: point it at a scratch copy to see
@@ -347,6 +347,16 @@ retry budget. A no-listener run behaves the same with `curl: (7) Failed to
 connect ...` and takes about 12 s (2 + 4 + 6 s of backoff); the 502 path takes
 about 13 s.
 
+Automated since 2026-11-06 as e2e.sh S20 (4 shapes — html, `data` not array,
+two concatenated documents, `data: []` — each asserting exit 1, the intended
+diagnostic, no bare jq error and zero writes). Observed details the shape list
+hides: for concatenated documents the guard's strict filter passes (both
+documents are valid), the shape error never fires, and the run dies later at
+the combo-count check with `refusing to write empty lists` — the concatenation
+is caught by the downstream empty-list guard, not by this one. Note for
+assertions: match diagnostics with `grep -qF --` (a phrase containing `{data:
+[...]}` breaks BRE matching).
+
 ## Write side: what an end-to-end run actually guarantees
 
 These were measured on 2026-11-01 with all four roots redirected (JSON/jcode
@@ -496,8 +506,8 @@ temporary directory.
 以降の再実行トリガー:
 
 - このスクリプトかコンシューマ (opencode plugin / dsh の !!js 式 / jcode ブロッ
-  ク / vix 側) に変更が入ったら `run-checks.sh` + `e2e.sh` を実行し、`--check`
-  が exit 0 に戻ることを確認する。
+  ク / vix 側) に変更が入ったら `run-checks.sh` + `e2e.sh` (20 シナリオ) を実行
+  し、`--check` が exit 0 に戻ることを確認する。
 - `meaningful_change()` を変えたら variant counts を含めて "Proving the check
   can fail" を再測る (54 → 55 の数字の腐りを R5 で補足済み)。
 - upstream の combo 変化は timer が 30 分で収束させる。収束待ちは `--check`

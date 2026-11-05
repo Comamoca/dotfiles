@@ -463,6 +463,43 @@ cmp -s "$SB_CACHE" "$SB_DSH" && cmp -s "$SB_CACHE" "$SB_OC" \
 [[ $storm_fail == 0 ]] && ok "S19 全体: 破損ゼロ・自己修復確認" || bad "S19 で問題検出"
 kill $SA $SB 2>/dev/null; wait $SA $SB 2>/dev/null
 
+echo "=== S20: fetch 側ガード (異常レスポンス 4 形) ==="
+# skill "Fetch-side guard" の manual 測定を自動化。悪い body でも HTTP 200 なら
+# curl は成功するので、リトライを通過して JSON 形状ガード → die に到達する。
+# 全 case: exit 1・意図した診断・裸の jq エラー (exit 5 退化) なし・全 5 target 無変更。
+fetch_guard_case() { # $1=port $2=bad body file $3=期待 stderr 断片 $4=case 名
+  node "$SCRATCH/server.js" "$1" "$2" & local s=$!
+  sleep 0.4
+  hash_sb >"$SCRATCH/fg.before"
+  out=$(run_gen_at "http://127.0.0.1:$1" 2>"$SCRATCH/fg.$4.err"); local rc=$?
+  kill $s 2>/dev/null; wait $s 2>/dev/null
+  [[ $rc == 1 ]] && ok "$4: exit 1" || bad "$4: rc=$rc ($out)"
+  if [[ -n $3 ]]; then
+    grep -qF -- "$3" "$SCRATCH/fg.$4.err" \
+      && ok "$4: 診断は意図した文" || bad "$4: stderr: $(tail -2 "$SCRATCH/fg.$4.err")"
+  fi
+  if grep -q "Invalid numeric literal\|Cannot index" "$SCRATCH/fg.$4.err"; then
+    bad "$4: 裸の jq エラー (exit 5 退化)"
+  else
+    ok "$4: 裸の jq エラーなし"
+  fi
+  hash_sb >"$SCRATCH/fg.after"
+  diff -q "$SCRATCH/fg.before" "$SCRATCH/fg.after" >/dev/null \
+    && ok "$4: 全 5 ファイル無変更" || bad "$4: 異常 body で書き換えた"
+}
+# 4 形を順に立ち上げて実行 (各 case ごとに server を起動して即 kill)。
+echo '<html><body>proxy error</body></html>' >"$SCRATCH/bad-html.json"
+fetch_guard_case 20993 "$SCRATCH/bad-html.json" "did not return an OpenAI-style {data: [...]} body" html
+echo '{"data":{}}' >"$SCRATCH/bad-notarray.json"
+fetch_guard_case 20992 "$SCRATCH/bad-notarray.json" "did not return an OpenAI-style {data: [...]} body" data-not-array
+printf '{"data":[]}\n{"data":[]}' >"$SCRATCH/bad-concat.json"
+fetch_guard_case 20991 "$SCRATCH/bad-concat.json" "" concat
+echo '{"data":[]}' >"$SCRATCH/bad-empty.json"
+fetch_guard_case 20990 "$SCRATCH/bad-empty.json" "returned no combos" empty-data
+concat_msg=$(tail -1 "$SCRATCH/fg.concat.err" 2>/dev/null || echo)
+echo "(concat case の実際の診断: ${concat_msg:-<なし>})"
+
+
 echo "=== S16: 実ファイルへの漏れはない ==="
 hash_real >"$SCRATCH/real.after"
 if diff -q "$SCRATCH/real.before" "$SCRATCH/real.after" >/dev/null; then
