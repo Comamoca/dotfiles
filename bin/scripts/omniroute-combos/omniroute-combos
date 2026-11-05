@@ -370,7 +370,11 @@ update_vix_models() {
     vix_target="$(readlink -f "$vix_target")" \
       || die "$VIX_JSON is a dangling symlink; fix it by hand (left untouched)"
   fi
-  local vix_new="$vix_target.new"
+  # 一時ファイル名は PID 付きで一意にする。固定名だと同時実行 (timer 実行中の
+  # 手動実行など) で取り替えっ子になり、他プロセスの中間ファイルを mv して
+  # 「mv: cannot stat .new」で死ぬ (2026-11-06 に 6 並列×5 ラウンドの実測で
+  # 30 回中 23 回がこの形で失敗。ターゲットの破損は検算が防いだ)。
+  local vix_new="$vix_target.new.$$"
   jq --slurpfile models "$vix_models" '
     .providers |= map(if type == "object" and .id == "omniroute"
                       then . + {models: $models[0]}
@@ -426,8 +430,8 @@ fi
 
 for target in "$CACHE_JSON" "$DSH_JSON" "$OPENCODE_JSON"; do
   mkdir -p "$(dirname "$target")"
-  install -m 0644 "$tmp" "$target.new"
-  mv -f "$target.new" "$target"
+  install -m 0644 "$tmp" "$target.new.$$"
+  mv -f "$target.new.$$" "$target"
 done
 
 # vix 側に差分があるときだけ書く (JSON 側の更新に引きずられない。vix だけの
@@ -444,7 +448,9 @@ fi
 mkdir -p "$(dirname "$JCODE_CONFIG")"
 jcode_src="$JCODE_CONFIG"
 [[ -f $jcode_src ]] || jcode_src=/dev/null
-jcode_new="$JCODE_CONFIG.new"
+# 一時ファイル名は PID 付きで一意にする (理由は update_vix_models と同じ:
+# 同時実行での取り替えっ子防止。実測は 2026-11-06)。
+jcode_new="$JCODE_CONFIG.new.$$"
 
 # 区間に入れた id を集める。区間外に同じ id の宣言が残ると二重定義になる。
 jcode_ids="$tmp.jcode.ids"
@@ -621,7 +627,9 @@ fi
 if [[ -f $JCODE_CONFIG ]]; then
   cp -p "$JCODE_CONFIG" "$JCODE_CONFIG.bak"
 fi
-install -m 0644 "$jcode_new" "$jcode_new.inst" && mv -f "$jcode_new.inst" "$jcode_new"
+# パーミッションを 0644 に揃える (旧来の .inst 経由の install+mv と同じ効果。
+# jcode_new 自体が一意なので二重の固定名 (.inst) を経由する必要が無い)。
+chmod 0644 "$jcode_new"
 mv -f "$jcode_new" "$JCODE_CONFIG"
 
 echo "omniroute-combos: updated $count combos -> $OPENCODE_JSON, $JCODE_CONFIG${vix_diff:+, $VIX_JSON} (opencode / jcode / vix は再起動で反映)"

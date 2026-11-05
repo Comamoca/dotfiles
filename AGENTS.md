@@ -135,6 +135,15 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   `systemctl --user restart vixd`.
   A missing, corrupt, or omniroute-less `providers.json` makes the generator
   skip vix with a stderr note instead of failing the other clients.
+- The generator writes the **home layer** (`~/.vix/providers.json`), which is
+  the only layer every consumer sees: the systemd `vixd` runs with
+  `WorkingDirectory=$HOME`, so its provider registry is home-only
+  (`NewVixPaths` layers `[home, cwd/.vix]`, later wins — source-verified).
+  The `vix` client (and an auto-spawned daemon, which inherits the client's
+  cwd) additionally overlays `<workdir>/.vix/providers.json`; a project-level
+  omniroute entry with its own `models` array would replace the home one
+  wholesale for that process (`mergeProvider`), so do not put omniroute
+  `models` in a project `.vix/providers.json` — it would fight the generator.
 - dsh evaluates `!!js` with `new Function(... "with(ctx) { eval(expr) }")` under
   YAML `JSON_SCHEMA`: no `require` (use `process.getBuiltinModule`), no object
   literals, and no colon-followed-by-space inside the expression.

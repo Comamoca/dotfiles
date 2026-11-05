@@ -159,16 +159,19 @@ if [[ $server_up != 1 ]]; then
 fi
 
 run_gen() { # 引数: --check 等
+  run_gen_at "http://127.0.0.1:$PORT" "$@"
+}
+run_gen_at() { # $1 = OMNIROUTE_URL の値、残りは generator への引数
   env -i \
     HOME="$V/home" \
     XDG_CONFIG_HOME="$V/home/.config" \
     XDG_CACHE_HOME="$V/home/.cache" \
     DSH_HOME="$V/home/.dsh" \
     VIX_HOME="$V/home/.vix" \
-    OMNIROUTE_URL="http://127.0.0.1:$PORT" \
+    OMNIROUTE_URL="$1" \
     OMNIROUTE_ENV_FILE=/nonexistent \
     PATH="/home/coma/.nix-profile/bin:/run/current-system/sw/bin:/usr/bin:/bin" \
-    bash "$GEN" "$@"
+    bash "$GEN" "${@:2}"
 }
 
 vix_models_specs() {
@@ -372,6 +375,85 @@ out=$(run_gen); rc=$?
 echo "=== S15: 未知オプションは exit 64 ==="
 run_gen --bogus >/dev/null 2>&1; [[ $? == 64 ]] && ok "exit 64" || bad "exit != 64"
 
+echo "=== S17: サーバ到達不能なら全ターゲット無変更で exit 1 ==="
+hash_sb >"$SCRATCH/s17.before"
+DEAD_URL="http://127.0.0.1:20996"
+out=$(run_gen_at "$DEAD_URL" 2>"$SCRATCH/s17.err"); rc=$?
+[[ $rc == 1 ]] && ok "exit 1" || bad "rc=$rc"
+grep -q "cannot reach $DEAD_URL/v1/models (existing lists left untouched)" "$SCRATCH/s17.err" \
+  && ok "診断は既定の形" || bad "stderr 末尾: $(tail -1 "$SCRATCH/s17.err")"
+hash_sb >"$SCRATCH/s17.after"
+diff -q "$SCRATCH/s17.before" "$SCRATCH/s17.after" >/dev/null && ok "全 5 ファイル無変更" || bad "到達不能時に書き換えた"
+
+echo "=== S18: --print は JSON を出すだけで何も書かない ==="
+hash_sb >"$SCRATCH/s18.before"
+out=$(run_gen --print); rc=$?
+[[ $rc == 0 ]] && ok "exit 0" || bad "rc=$rc"
+jq -e '.combos | type == "array"' <<<"$out" >/dev/null \
+  && ok "combos JSON を stdout へ ($(jq '.combos|length' <<<"$out") 件)" || bad "stdout 形式: $(head -c 120 <<<"$out")"
+hash_sb >"$SCRATCH/s18.after"
+diff -q "$SCRATCH/s18.before" "$SCRATCH/s18.after" >/dev/null && ok "全 5 ファイル無変更" || bad "--print が書き込んだ"
+
+echo "=== S19: 同時実行ストーム (2 サーバ × 3 並列 × 3 ラウンド) ==="
+# timer 実行中に手動実行が重なる状況をモデル化。2 サーバは「combo 追加が fetch 間に
+# 入った」状況 (片方は parallel-a を見て、もう片方は parallel-b を見る)。
+jq '.data |= map(if .id == "auto/coding:cheap" then .context_length = 1000000 else . end) | .data += [{"id":"auto/parallel-a","owned_by":"combo","context_length":900000}]' \
+  "$MODELS" >"$SCRATCH/modelsA.json"
+jq '.data |= map(if .id == "auto/coding:cheap" then .context_length = 1000000 else . end) | .data += [{"id":"auto/parallel-b","owned_by":"combo","context_length":900000}]' \
+  "$MODELS" >"$SCRATCH/modelsB.json"
+node "$SCRATCH/server.js" 20994 "$SCRATCH/modelsA.json" & SA=$!
+node "$SCRATCH/server.js" 20995 "$SCRATCH/modelsB.json" & SB=$!
+sleep 0.5
+storm_fail=0
+for round in 1 2 3; do
+  pids=()
+  for i in 1 2 3; do (run_gen_at "http://127.0.0.1:20994" >"$SCRATCH/storm.a$i.$round" 2>&1; echo $? >"$SCRATCH/stormrc.a$i.$round") & pids+=("$!"); done
+  for i in 1 2 3; do (run_gen_at "http://127.0.0.1:20995" >"$SCRATCH/storm.b$i.$round" 2>&1; echo $? >"$SCRATCH/stormrc.b$i.$round") & pids+=("$!"); done
+  wait "${pids[@]}"
+done
+ok_rc=0; bak_rc=0; bad_rc=0
+for f in "$SCRATCH"/stormrc.*; do
+  rc=$(cat "$f")
+  case $rc in
+    0) ok_rc=$((ok_rc+1)) ;;
+    1) if grep -q "cp: skipping file" "${f/stormrc./storm.}"; then bak_rc=$((bak_rc+1)); else bad_rc=$((bad_rc+1)); echo "FAIL: ${f#"$SCRATCH"/} rc=1 予期しない失敗:"; tail -2 "${f/stormrc./storm.}"; fi ;;
+    *) bad_rc=$((bad_rc+1)); echo "FAIL: ${f#"$SCRATCH"/} rc=$rc" ;;
+  esac
+done
+ok "storm 18 実行: 成功 $ok_rc / .bak 衝突のみ $bak_rc / その他失敗 $bad_rc"
+[[ $bad_rc == 0 ]] || { bad "同時実行で破損系エラーが発生"; storm_fail=1; }
+# mv 系エラー (取り替えっ子) が一切出ていないことを直接検証
+if grep -l "cannot stat\|cannot create\|refusing to write\|cannot move" "$SCRATCH"/storm.* >/dev/null 2>&1; then
+  bad "取り替えっ子系エラーが残存:"; grep -h "cannot stat\|cannot create\|refusing to write\|cannot move" "$SCRATCH"/storm.* | head -3
+  storm_fail=1
+else
+  ok "取り替えっ子系エラー (mv/install/refusing) はゼロ"
+fi
+# ターゲット完全性
+all_ok=1
+for t in "$SB_CACHE" "$SB_DSH" "$SB_OC"; do
+  jq -e 'type == "object" and (.combos | type == "array")' "$t" >/dev/null 2>&1 \
+    || { bad "storm 後に $t が壊れた"; all_ok=0; }
+done
+[[ $(grep -cxF '# >>> omniroute-combos (jcode models) >>>' "$SB_JCODE") == 1 \
+   && $(grep -cxF '# <<< omniroute-combos (jcode models) <<<' "$SB_JCODE") == 1 ]] \
+  || { bad "storm 後に jcode マーカーが壊れた"; all_ok=0; }
+grep -q 'model = "omniroute/static-thrifty"' "$SB_JCODE" \
+  || { bad "storm 後に jcode 区間外が消えた"; all_ok=0; }
+jq -e . "$SB_VIX" >/dev/null 2>&1 || { bad "storm 後に vix providers.json が壊れた"; all_ok=0; }
+diff -q <(outside_models "$SCRATCH/providers.original.json") <(outside_models "$SB_VIX") >/dev/null \
+  || { bad "storm 後に vix の models の外が変わった"; all_ok=0; }
+[[ $all_ok == 1 ]] && ok "storm 後も全ターゲット有効 (マーカー 1 組・vix 領域外不変)"
+# 自己修復: 1 回の逐次実行で全 JSON 配布先が一致し --check が 0 に戻る
+heal_out=$(run_gen_at "http://127.0.0.1:20994"); heal_rc=$?
+[[ $heal_rc == 0 ]] && ok "heal 実行 exit 0" || bad "heal rc=$heal_rc: $heal_out"
+run_gen_at "http://127.0.0.1:20994" --check; heal_check=$?
+[[ $heal_check == 0 ]] && ok "heal 後 --check exit 0" || bad "heal 後 --check rc=$heal_check"
+cmp -s "$SB_CACHE" "$SB_DSH" && cmp -s "$SB_CACHE" "$SB_OC" \
+  && ok "cache == dsh == opencode (自己修復済)" || bad "storm の divergence が修復されていない"
+[[ $storm_fail == 0 ]] && ok "S19 全体: 破損ゼロ・自己修復確認" || bad "S19 で問題検出"
+kill $SA $SB 2>/dev/null; wait $SA $SB 2>/dev/null
+
 echo "=== S16: 実ファイルへの漏れはない ==="
 hash_real >"$SCRATCH/real.after"
 if diff -q "$SCRATCH/real.before" "$SCRATCH/real.after" >/dev/null; then
@@ -380,8 +462,8 @@ else
   bad "実ファイルが変わった:"
   diff "$SCRATCH/real.before" "$SCRATCH/real.after"
 fi
-# 生成物・テンポラリも sandbox 外に出ていないか
-ls "$HOME/.vix/providers.json.new" 2>/dev/null && bad "~/.vix/providers.json.new が残っている" || ok ".new の残留なし"
+# 生成物・テンポラリも sandbox 外に出ていないか (一時ファイル名は .new.<pid> 形式)
+ls "$HOME"/.vix/providers.json.new* 2>/dev/null && bad "~/.vix に .new 残留" || ok ".new の残留なし"
 
 echo
 if [[ $fail == 0 ]]; then

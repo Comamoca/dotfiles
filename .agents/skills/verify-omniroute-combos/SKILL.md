@@ -37,7 +37,7 @@ Useful variants:
 bash .agents/skills/verify-omniroute-combos/run-checks.sh --verbose  # ~10s, one line per case
 bash .agents/skills/verify-omniroute-combos/run-checks.sh --deep     # ~20s, 1435 cases
 bash .agents/skills/verify-omniroute-combos/run-checks.sh --product /tmp/variant  # check a modified copy
-bash .agents/skills/verify-omniroute-combos/e2e.sh              # ~5s, full end-to-end (see "Write side")
+bash .agents/skills/verify-omniroute-combos/e2e.sh              # ~15s, full end-to-end: 19 scenarios incl. unreachable-server, --print, 6-way concurrent storm (see "Write side")
 ```
 
 `--product` is what makes the check testable: point it at a scratch copy to see
@@ -155,8 +155,9 @@ Deliberately out of scope, each for a reason:
   writer, and the vix `update_vix_models` writer): atomicity, permissions, and
   whether all destinations really receive the intended bytes. Measured by
   hand on 2026-11-01 (JSON/jcode) and 2026-11-06 (vix) and recorded under
-  "Write side" below; still not automated, so nothing here fails if a future
-  change writes only some of the destinations.
+  "Write side" below; the atomicity-under-concurrency half is now automated
+  as e2e.sh S19 (a 6-way storm asserting integrity and self-heal), the rest
+  is not.
 - **Consumers**: the opencode plugin `config/opencode/plugins/omniroute-combos.ts`,
   the dsh `models: !!js ...` expression, the jcode config.toml block, and the
   vix omniroute `models` array in `~/.vix/providers.json`. A correct verdict
@@ -172,7 +173,23 @@ Deliberately out of scope, each for a reason:
   exactly one marker pair and the 50 ids and parsed under `tomllib`; and vixd
   logged no `[providers]` fallback warning across restarts, i.e. the daemon
   parsed the generated `providers.json` cleanly.
-- **Concurrency**: two overlapping timer runs. Nothing here serialises them.
+- **Concurrency**: overlapping runs (a manual run during the timer; systemd
+  itself never overlaps the same unit). Writes are atomic renames and every
+  writer verifies against the file it read, so targets cannot corrupt — but
+  the shared fixed-name `.new` intermediates used to make runs kill each
+  other: measured 2026-11-06 with 6-way parallel × 5 rounds against two
+  servers (a combo added between fetches), **23/30 runs failed** with
+  `mv: cannot stat …new`, `install: … File exists`, and misleading
+  `refusing to write` verdicts from the guards, all targets left valid
+  (fail-safe but fail-loud). Fixed the same day by unique `.new.$$`
+  intermediates (JSON loop, jcode, vix); re-measured 18/18 success, zero
+  swap errors, one sequential run afterwards restores byte-identity across
+  the JSON targets and `--check` exit 0 (a lost update can leave them briefly
+  divergent — last writer per file — until the next run reconciles). One
+  benign race remains by design: the fixed-name `$JCODE_CONFIG.bak` backup,
+  where GNU `cp` refuses the unsafe copy (`cp: skipping file … as it was
+  replaced while being copied`, that run exits 1, next run heals). The storm
+  is pinned as e2e.sh S19.
 - **Negative values.** The product treats every pair of negative numbers as a
   change: with `$a = -5`, `$a * 2 = -10`, so `$b > -10` is true for every
   `$b > -10`. Context windows and token counts are never negative, so this costs
