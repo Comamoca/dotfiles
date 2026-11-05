@@ -105,19 +105,25 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   `cordis.patch.yml` wins over the environment variable (the profile layer is
   applied after the bundle layer).
 
-### OmniRoute Model Lists (opencode / dsh / vix)
+### OmniRoute Model Lists (opencode / dsh / vix / droid)
 
 - **Do not hand-edit model lists** in `~/.config/opencode/opencode.json`
-  (`provider.omniroute.models`), in `~/.dsh/profiles/*/cordis.patch.yml`, or in
-  `~/.vix/providers.json` (the omniroute provider's `models` array) to add a
+  (`provider.omniroute.models`), in `~/.dsh/profiles/*/cordis.patch.yml`, in
+  `~/.vix/providers.json` (the omniroute provider's `models` array), or in
+  `~/.factory/settings.json` (the `customModels` entries whose `baseUrl` is the
+  omniroute one) to add a
   combo. Combos are generated from OmniRoute's `GET /v1/models` by
   `bin/scripts/omniroute-combos/omniroute-combos` and consumed by
   `config/opencode/plugins/omniroute-combos.ts` (opencode), the
   `models: !!js ...` expression in the dsh profiles, the marker block in
-  `~/.jcode/config.toml`, and the omniroute `models` array in
+  `~/.jcode/config.toml`, the omniroute `models` array in
   `~/.vix/providers.json` (vix; everything else in that file — provider
   registration, `auth_logins`, other providers — is hand-maintained and the
-  generator never touches it).
+  generator never touches it), and the omniroute `customModels` entries in
+  `~/.factory/settings.json` (droid; other keys like `theme` and the user's own
+  custom models — those with a different `baseUrl` — are hand-maintained and
+  the generator never touches them: an omniroute entry whose `baseUrl` is
+  edited by hand stops matching and becomes a protected user entry).
 - The generator runs from `omniroute-combos.timer` (`omniroute.nix`). Run
   `omniroute-combos --check` to see whether the client lists are stale.
 - vix (0.6.1, source-verified): model *selection* is prefix-based
@@ -135,6 +141,22 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   `systemctl --user restart vixd`.
   A missing, corrupt, or omniroute-less `providers.json` makes the generator
   skip vix with a stderr note instead of failing the other clients.
+- droid (Factory CLI, `llm-agents.droid`): custom models live in the
+  `customModels` array of `~/.factory/settings.json` (BYOK, docs.factory.ai →
+  Custom Models). The generator owns only the entries whose `baseUrl` is the
+  omniroute one; when the file (or the `customModels` key) is missing it
+  creates a minimal `{"customModels": [...]}` settings.json and droid adds its
+  own keys around it. Credentials go through `apiKeyHelper` pointing at
+  `~/.bin/scripts/omniroute-api-key` (deployed in `omniroute.nix`), which reads
+  the sops-rendered `/run/user/1000/omniroute.env` — dsh-style
+  `OMNIROUTE_API_KEY` shell export is **not** required, and no static key is
+  ever written to settings.json. Entries are
+  `provider: "generic-chat-completion-api"` (OpenAI Chat Completions) with
+  `maxContextLimit` / `maxOutputTokens` from the combo's live context window /
+  max output tokens (missing when the snapshot has none, e.g. `auto/noctx`).
+  `static-thrifty` is kept even if the combo disappears (same rule as jcode's
+  `$fixed`). droid reads settings.json per model resolution, so updates apply
+  without a daemon restart.
 - The generator writes the **home layer** (`~/.vix/providers.json`), which is
   the only layer every consumer sees: the systemd `vixd` runs with
   `WorkingDirectory=$HOME`, so its provider registry is home-only

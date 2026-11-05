@@ -143,10 +143,21 @@ in
   #              正本 (カタログ外は compaction が黙って無効化、旧手書き値は閾値が
   #              狂う) なので combo ごとの実測値を配る。registry は起動時にしか
   #              読まないため、反映には vixd の再起動が要る
+  #   droid    : ~/.factory/settings.json の customModels のうち omniroute baseUrl
+  #              を持つエントリだけを書き換える (theme 等の他キーと、ユーザの
+  #              カスタムモデルは触らない)。認証は settings.json の
+  #              apiKeyHelper -> ~/.bin/scripts/omniroute-api-key が sops 配備の
+  #              omniroute.env を読む (dsh と違い OMNIROUTE_API_KEY の export は
+  #              不要)。droid はモデル解決時に読むので反映は次回以降の解決時
   #
-  # 再起動なしで反映されるのは opencode のみ (dsh / jcode / vix は再起動が必要)。
+  # 再起動なしで反映されるのは opencode のみ (dsh / jcode / vix / droid は再起動
+  # または次回モデル解決が必要)。
   home.file.".bin/scripts/omniroute-combos/omniroute-combos".source =
     config.lib.file.mkOutOfStoreSymlink "/${homeDirectory}/.ghq/github.com/Comamoca/dotfiles/bin/scripts/omniroute-combos/omniroute-combos";
+
+  # droid の apiKeyHelper 用ラッパ (上の droid ブロック参照)。
+  home.file.".bin/scripts/omniroute-api-key".source =
+    config.lib.file.mkOutOfStoreSymlink "/${homeDirectory}/.ghq/github.com/Comamoca/dotfiles/bin/scripts/omniroute-api-key";
 
   systemd.user.services.omniroute-combos = {
     Unit = {

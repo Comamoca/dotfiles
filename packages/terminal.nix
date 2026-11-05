@@ -69,6 +69,7 @@ with pkgs;
   llm-agents.fence
   llm-agents.jcode
   llm-agents.dsh
+  llm-agents.droid
   llm-agents.maki
   llm-agents.hax
   # vix と vixd (デーモン) の両バイナリを含む。デーモンは home.nix の

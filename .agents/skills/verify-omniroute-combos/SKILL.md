@@ -37,7 +37,7 @@ Useful variants:
 bash .agents/skills/verify-omniroute-combos/run-checks.sh --verbose  # ~10s, one line per case
 bash .agents/skills/verify-omniroute-combos/run-checks.sh --deep     # ~20s, 1435 cases
 bash .agents/skills/verify-omniroute-combos/run-checks.sh --product /tmp/variant  # check a modified copy
-bash .agents/skills/verify-omniroute-combos/e2e.sh              # ~15s, full end-to-end: 20 scenarios incl. unreachable-server, --print, 6-way concurrent storm, malformed-body guard (see "Write side")
+bash .agents/skills/verify-omniroute-combos/e2e.sh              # ~15s, full end-to-end: 25 scenarios incl. droid settings.json, unreachable-server, --print, 6-way concurrent storm, malformed-body guard (see "Write side")
 ```
 
 `--product` is what makes the check testable: point it at a scratch copy to see
@@ -48,18 +48,19 @@ fail. Never edit the real script to test it.
 
 The paths the generator writes are resolved through several independent
 variables, not just `HOME`: `XDG_CONFIG_HOME` (opencode), `XDG_CACHE_HOME`
-(the cache copy), `DSH_HOME` (dsh) and `VIX_HOME` (vix, default `$HOME/.vix`).
+(the cache copy), `DSH_HOME` (dsh), `VIX_HOME` (vix, default `$HOME/.vix`)
+and `FACTORY_HOME` (droid, default `$HOME/.factory`).
 Setting only `HOME` is **not** isolation:
 a shell with `XDG_CONFIG_HOME` already exported keeps writing to the real
 `~/.config/opencode/omniroute-combos.json`. On 2026-11-01 a test that set only
 `HOME` replaced the real 49-combo list with 2 fake combos this way, silently,
 with exit 0.
 
-Both directions were re-measured on 2026-11-01. With all four variables pointed
+Both directions were re-measured on 2026-11-01. With all variables pointed
 into the sandbox, the real lists kept their hashes (`9aefe860…`) and the run
 wrote only sandbox paths. With `HOME` sandboxed but `XDG_CONFIG_HOME` left
 pointing outside it, the opencode JSON escaped to that outside path while the
-other three stayed in the sandbox. The generator's own output names the escaped
+other targets stayed in the sandbox. The generator's own output names the escaped
 path, so compare the printed paths against the sandbox prefix, not just the
 file hashes. Note that `jcode` has no override variable at all: it is always
 `$HOME/.jcode/config.toml`, so `HOME` must be sandboxed even when the XDG
@@ -73,6 +74,7 @@ env -i HOME="$V/home" \
   XDG_CACHE_HOME="$V/home/.cache" \
   DSH_HOME="$V/home/.dsh" \
   VIX_HOME="$V/home/.vix" \
+  FACTORY_HOME="$V/home/.factory" \
   OMNIROUTE_URL=http://127.0.0.1:20997 \
   OMNIROUTE_ENV_FILE=/nonexistent \
   PATH=/home/coma/.nix-profile/bin:/run/current-system/sw/bin:/usr/bin:/bin \
@@ -95,7 +97,8 @@ section below separates the two.
   loads it with `eval`, and calls it with `$tmp`/`$old` pointing at scratch
   files. The generator itself is never executed: it contacts OmniRoute and
   writes into `~/.cache/omniroute`, `~/.dsh`, `~/.config/opencode`,
-  `~/.jcode/config.toml` and `~/.vix/providers.json`.
+  `~/.jcode/config.toml`, `~/.vix/providers.json` and
+  `~/.factory/settings.json`.
 - **The verdict is how the shell's `if` reads the function, not the exit code.**
   `meaningful_change` is called as `if meaningful_change "$f"; then rewrite`,
   so *rewrite* means the shell's success and *keep* means failure. In the
@@ -137,7 +140,7 @@ strict. So:
 ## Bounds and scope
 
 In scope and exhaustively enumerated: `changed($a; $b)` and the
-`meaningful_change()` body (lines 187-220 as of the sync commit below) of
+`meaningful_change()` body (lines 196-229 as of the sync commit below) of
 `bin/scripts/omniroute-combos/omniroute-combos`. Specifically: the numeric band
 over the values listed above, the non-number branch, an id set that is added to,
 removed from, renamed, emptied or reordered, and both `contextWindow` and
@@ -147,21 +150,23 @@ Deliberately out of scope, each for a reason:
 
 - **Network behaviour** (`curl`, retry, `GET /v1/models`) and the jq
   normalisation (from `fetch_models()` through the snapshot extraction,
-  lines 79-140 as of the sync commit below). That code runs against a live
+  lines 88-138 as of the sync commit below). That code runs against a live
   server; this check never touches it. The observed retry count and stderr
   shape are recorded under "Fetch-side guard" below, but only as measurements
   from a local server, not as something `run-checks.sh` asserts.
 - **File installation** (the `for target in ...` loop, the jcode config.toml
-  writer, and the vix `update_vix_models` writer): atomicity, permissions, and
+  writer, the vix `update_vix_models` writer, and the droid
+  `update_factory_models` writer): atomicity, permissions, and
   whether all destinations really receive the intended bytes. Measured by
   hand on 2026-11-01 (JSON/jcode) and 2026-11-06 (vix) and recorded under
   "Write side" below; the atomicity-under-concurrency half is now automated
-  as e2e.sh S19 (a 6-way storm asserting integrity and self-heal), the rest
-  is not.
+  as e2e.sh S19 (a 6-way storm asserting integrity and self-heal) and the
+  droid writer is covered by e2e.sh S1/SF1-SF5, the rest is not.
 - **Consumers**: the opencode plugin `config/opencode/plugins/omniroute-combos.ts`,
-  the dsh `models: !!js ...` expression, the jcode config.toml block, and the
-  vix omniroute `models` array in `~/.vix/providers.json`. A correct verdict
-  can still break a consumer. Measured once, live, on 2026-11-06 (no
+  the dsh `models: !!js ...` expression, the jcode config.toml block, the
+  vix omniroute `models` array in `~/.vix/providers.json`, and the droid
+  omniroute `customModels` entries in `~/.factory/settings.json`. A correct
+  verdict can still break a consumer. Measured once, live, on 2026-11-06 (no
   automation for this — re-do it by hand after touching the write side or a
   consumer): `opencode models` (1.19.5) listed all 50 expected `omniroute/`
   combos with zero missing, including the just-distributed `auto/subscription`;
@@ -205,7 +210,7 @@ Deliberately out of scope, each for a reason:
 Before reporting anything as a product bug, decide which side is wrong:
 
 1. **Re-read the intent, not the code.** The intent is the comment block above
-   `meaningful_change()` ("全出力先は同じ内容…", lines 174-186 as of the sync
+   `meaningful_change()` ("全出力先は同じ内容…", lines 183-193 as of the sync
    commit below): a change is "id set differs, or a size moved
    beyond 2x/half". `spec.jq` restates that comment. If the comment and the
    product disagree, the product is wrong.
@@ -235,7 +240,7 @@ A disagreement is only a product bug once steps 1-4 all point at the product.
 
 ### Known finding: the id-set check carries the removed-id case alone
 
-`select($p != null)` (line 214 as of the sync commit below) is unreachable in
+`select($p != null)` (line 223 as of the sync commit below) is unreachable in
 any way that would matter. An
 exhaustive search over every combination of empty, single, pair, triple and
 reordered id sets with `null`, `1`, `2` and `1000` in both numeric fields
@@ -318,7 +323,7 @@ objects, not a guarantee. If you change the guard, run
 
 ## Fetch-side guard: what counts as a usable body
 
-The guard around line 97 is
+The guard around line 114 is
 `jq -e 'type == "object" and (.data | type == "array")'`, and it is deliberately
 stricter than `jq -e .`. Validity alone is not enough: `[1,2,3]`, `"string"`,
 `{"no_models_key":true}`, `{"data":null}`, `{"data":{}}` and two concatenated
@@ -360,9 +365,10 @@ assertions: match diagnostics with `grep -qF --` (a phrase containing `{data:
 ## Write side: what an end-to-end run actually guarantees
 
 These were measured on 2026-11-01 with all four roots redirected (JSON/jcode
-rows), and re-measured on 2026-11-06 with `VIX_HOME` added as a fifth root
-(vix rows), so they are observations rather than claims derived from reading
-the code. The automated check does not cover them; re-measure by running
+rows), re-measured on 2026-11-06 with `VIX_HOME` added as a fifth root
+(vix rows), and re-measured the same day with `FACTORY_HOME` added as a sixth
+root (droid rows), so they are observations rather than claims derived from
+reading the code. The automated check does not cover all of them; re-measure by running
 `bash .agents/skills/verify-omniroute-combos/e2e.sh` (a fake OmniRoute server
 on 127.0.0.1:20997 + the same isolation recipe below, asserting every row of
 this table plus the no-leak hash comparison), not by editing the real script.
@@ -370,19 +376,22 @@ this table plus the no-leak hash comparison), not by editing the real script.
 | Situation | Observed |
 | --- | --- |
 | `--print` | prints the JSON, writes no file, exit 0 |
-| First apply into an empty tree | all three JSON lists created, `config.toml` block appended, exit 0 |
-| Apply immediately again | `1 combos, already up to date`, all four files byte-identical |
+| First apply into an empty tree | all three JSON lists created, `config.toml` block appended, `~/.factory/settings.json` created with only `customModels`, exit 0 |
+| Apply immediately again | `1 combos, already up to date`, all files byte-identical |
 | `--check` right after apply | exit 0, no output |
-| Any destination file missing | `--check` exit 2 (`client lists are stale`), apply recreates it |
-| Any destination file truncated | `--check` exit 2 plus `<path> is not valid JSON; rewriting it` on stderr; apply rewrites it (fixed 2026-11-01) |
-| vix stale, JSON/jcode in sync | apply rewrites **only** `~/.vix/providers.json` (`updated the omniroute models array in ... only`), other four files byte-identical, exit 0; `--check` exits 2 while vix is stale |
+| Any destination file missing | `--check` exit 2 (`client lists are stale`), apply recreates it; for the droid target the recreate is a minimal `{"customModels": [...]}` |
+| Any destination file truncated | `--check` exit 2 plus `<path> is not valid JSON; rewriting it` on stderr; apply rewrites it (fixed 2026-11-01). The droid target instead is **skipped**: a corrupt `~/.factory/settings.json` gets a `droid: ... is not JSON with a customModels array; ... not updating droid` note and stays untouched — rewriting it blindly could destroy droid's own keys, so the failure is left loud for the user to fix |
+| customModels present but not an array (droid) | skipped with the same `not updating droid` note, file untouched (e2e.sh SF4) |
+| droid stale, others in sync | apply rewrites **only** `~/.factory/settings.json` (`updated the omniroute customModels in ... only`), other files byte-identical (e2e.sh SF1) |
+| `~/.factory/settings.json` is a symlink | the link **target** is rewritten through `readlink -f`, the symlink itself survives, permissions are preserved (`chmod --reference`) (e2e.sh SF5) |
+| vix stale, JSON/jcode in sync | apply rewrites **only** `~/.vix/providers.json` (`updated the omniroute models array in ... only`), other files byte-identical, exit 0; `--check` exits 2 while vix is stale |
 | `~/.vix/providers.json` missing, corrupt, or without exactly one omniroute provider | vix is skipped with a `vix: ... not updating vix` stderr note; other clients still update; exit 0 (measured 2026-11-06: a truncated providers.json during a real combo change did not stop the opencode/dsh/cache/jcode writes) |
 | `~/.vix/providers.json` is a symlink | the link **target** is rewritten through `readlink -f`, the symlink itself survives, permissions are preserved (`chmod --reference`) |
 | Unknown option | exit 64 with `unknown option: --bogus` |
 
 The success message names only the opencode and jcode paths
 (`updated N combos -> .../omniroute-combos.json, .../config.toml`, plus the
-vix path when it was rewritten), but the cache copy and the dsh copy are
+vix / droid paths when they were rewritten), but the cache copy and the dsh copy are
 written too. Do not read that message as the list of files touched; check the
 files.
 
@@ -423,6 +432,32 @@ untouched (their mtimes stayed at 00:18:35); after the restart the live
 `auto/best-coding` window corrected 200000 -> 1050000), and a thread on
 `auto/coding:cheap` streamed `provider=omniroute status=200`.
 
+The droid write replaces the omniroute `customModels` entries (match key:
+`baseUrl` equals `$OMNIROUTE_URL/v1`) and nothing else: everything inside
+`customModels` that is not omniroute-routed (user entries, earlier bases) and
+every key outside `customModels` (theme, auth, unknown top-level keys) survived
+verbatim under a snapshot-comparison in every 2026-11-06 sandbox scenario
+(e2e.sh S1 + SF1-SF5), and the write is verified in the script itself before
+the atomic `mv` (outside-customModels invariant + user-entries invariant +
+parse + entries match). Combo entries are
+`{model, displayName, baseUrl, provider, apiKeyHelper, maxContextLimit?,
+maxOutputTokens?}` with the token fields omitted when the snapshot value is
+null. The verification deliberately compares against a **snapshot read at
+update start**, not a re-read of the target: omniroute-entry classification
+depends on `baseUrl`, so a competing run with a different base would demote
+the just-removed entries to "user entries" and false-positive the invariant
+(measured in the S19 storm: re-read verification failed 18/18 runs with
+`refusing to write ... user custom models changed` when two bases raced;
+snapshot verification passes 18/18). Semantics match the other writers:
+last writer per file wins, each fully verified against its own snapshot, and
+the next non-concurrent run reconciles. When settings.json (or its
+`customModels` key) is missing, a minimal `{"customModels": [...]}` file is
+created and droid adds its own keys around it; static-thrifty is always kept
+(jcode's `$fixed` rule). droid reads settings.json at model resolution time,
+so the API-key path (`apiKeyHelper` → `~/.bin/scripts/omniroute-api-key`,
+which reads the sops env file) needs no shell export and updates apply on the
+next model resolution without a daemon restart.
+
 ## Proving the check can fail
 
 Both variants live in scratch copies; the real script is never edited.
@@ -461,10 +496,34 @@ cp bin/scripts/omniroute-combos/omniroute-combos /tmp/variant
 perl -0pi -e 's/\{context_window: \.contextWindow\}/{context_window: 42}/' /tmp/variant
 bash $S/e2e.sh --product /tmp/variant          # FAIL at S1 (coding:cheap ctx /
 #   static-thrifty ctx), exit 1 — deterministic
+
+# e2e Variant E: revert the fetch guard to the historical fail-open
+# (`jq -e .` instead of the strict shape filter — the 2026-11-01 bug class).
+# Proves S20 catches it. Measured 2026-11-06 at 516083b: FAILURES PRESENT via
+# the data-not-array case — interestingly NOT as a bare jq error but through
+# diagnosis drift: with the weakened guard, `{"data":{}}` passes (an object is
+# truthy), `.data[]` iterates nothing, and the run dies at the combo-count
+# check with `refusing to write empty lists` — the wrong message for this
+# body, which the S20 assertion flags. html / concat / empty-data cases pass
+# either way (parse errors and empty streams land in the same guards), so the
+# data-not-array diagnostic is the load-bearing detector for this regression.
+cp bin/scripts/omniroute-combos/omniroute-combos /tmp/variant
+perl -0pi -e "s/jq -e 'type == \"object\" and \(.data \| type == \"array\"\)'/jq -e ./" /tmp/variant
+bash $S/e2e.sh --product /tmp/variant          # FAILURES PRESENT at S20:
+#   data-not-array: wrong diagnostic (empty-lists, expected body-shape)
+
+# e2e Variant F: hardcode a wrong maxContextLimit in the droid entries (the
+# 検算 2 compares against the same wrong list, so only the e2e's own jq
+# assertions can catch it). Proves the factory assertions have teeth.
+cp bin/scripts/omniroute-combos/omniroute-combos /tmp/variant
+perl -0pi -e 's/\{ maxContextLimit: \.contextWindow \}/{ maxContextLimit: 42 }/' /tmp/variant
+bash $S/e2e.sh --product /tmp/variant          # FAIL at S1 (coding:cheap / 
+#   static-thrifty maxContextLimit), exit 1 — deterministic
 ```
 
-`e2e.sh` accepts `--product PATH` exactly like `run-checks.sh`; variants C and
-D were both measured on 2026-11-06 and the real script passes both harnesses.
+`e2e.sh` accepts `--product PATH` exactly like `run-checks.sh`; variants C, D, E
+and F were all measured on 2026-11-06 and the real script passes both
+harnesses.
 
 Restore by deleting the scratch copy and running against the real script, which
 passes. Removing `select($p != null)` was also tried and produced **0**
@@ -475,7 +534,7 @@ mismatches, which is the finding recorded above, not a gap in the check.
 - Files exercised: `bin/scripts/omniroute-combos/omniroute-combos` only, and
   only through the extracted `meaningful_change()` definition.
 - Functions exercised: `meaningful_change()` and the inner `changed($a; $b)`
-  (lines 187-220 as of the sync commit below). Everything else in the file is
+  (lines 196-229 as of the sync commit below). Everything else in the file is
   out of scope, as listed above.
 - Helpers: `.agents/skills/verify-omniroute-combos/run-checks.sh` (driver and
   hand-pinned cases), `.agents/skills/verify-omniroute-combos/spec.jq`

@@ -11,12 +11,16 @@
 #   ~/.jcode/config.toml                         (jcode: マーカー区間だけ書き換え)
 #   ~/.vix/providers.json                        (vix: omniroute provider の
 #                                                models 配列だけ書き換え)
+#   ~/.factory/settings.json                     (droid: customModels のうち
+#                                                omniroute の baseUrl を持つ
+#                                                エントリだけ書き換え)
 #
 # 再起動なしで反映されるのは opencode だけ (プラグインがセッション開始時に
 # 読む)。dsh は読み込み済みプロファイルの再起動が必要。jcode は config.toml を
 # 監視しないので、デーモン (サーバ) の再起動が要る。vix も vixd が
 # providers.json を起動時にしか読まない (hot reload 無し) ので
-# systemctl --user restart vixd が要る。
+# systemctl --user restart vixd が要る。droid は ~/.factory/settings.json を
+# カスタムモデル解決時に読むので、実行中セッションの反映は次回セッション以降。
 #
 # jcode には config.toml の include 機構が無い (断片ファイルを置いても読まれ
 # ない)。そのため config.toml 本体のマーカー区間を直接書き換える。区間の外は
@@ -51,6 +55,11 @@ JCODE_END="# <<< omniroute-combos (jcode models) <<<"
 # だけ VIX_HOME を差し替え可能にしておく。
 VIX_DIR="${VIX_HOME:-$HOME/.vix}"
 VIX_JSON="$VIX_DIR/providers.json"
+
+# ~/.factory/settings.json 固定 (droid 側に環境変数は無い) が、検証時の隔離用に
+# だけ FACTORY_HOME を差し替え可能にしておく。
+FACTORY_HOME="${FACTORY_HOME:-$HOME/.factory}"
+FACTORY_JSON="$FACTORY_HOME/settings.json"
 
 mode=apply
 case "${1:-}" in
@@ -359,6 +368,74 @@ if [[ -n $vix_skip ]]; then
   echo "omniroute-combos: vix: $VIX_JSON $vix_skip; not updating vix" >&2
 fi
 
+# --- droid ( ~/.factory/settings.json ) ---------------------------------------
+# droid のカスタムモデルは ~/.factory/settings.json の customModels 配列
+# (provider: "generic-chat-completion-api" = OpenAI Chat Completions、認証は
+# apiKeyHelper)。書き換えるのはその配列のうち omniroute の baseUrl を持つ
+# エントリだけ (jcode のマーカー区間 / vix の models 配列と同じく完全に
+# generator 管理。ユーザが omniroute baseUrl を手で書き換えたエントリは
+# 二度と一致しないので、それは「ユーザのエントリ」として保護される)。
+# customModels の外 (theme,auth 等のキー) と他のカスタムモデルは一切触らない。
+#
+# vix と同じく、diff 検出は他クライアントと別フラグ (factory_diff) で行う。
+# 設定ファイルが無い場合は足りない部分 (customModels のみ) を作る。既定モデル
+# static-thrifty は combo 一覧から消えても維持する (jcode の $fixed と同じ)。
+# Cache JSON が存在しない = diff_found==1 (meaningful_change が欠落を
+# 「必ず書き直す」に倒す) なので、src の両分岐ともこの時点で実ファイルがある。
+factory_skip=""
+factory_base="$OMNIROUTE_URL/v1"
+factory_diff=0
+if [[ $diff_found == 1 ]]; then
+  factory_src="$tmp"
+else
+  factory_src="$CACHE_JSON"
+fi
+factory_entries="$tmp.factory.models"
+# combo 1 件 = customModels 1 エントリ。null の値はキーごと出さない (droid は
+# maxContextLimit / maxOutputTokens 省略時に内部既定へ落とす)。static-thrifty
+# は既定モデルなので、combo 側に無くなっても必ず残す (補完値は jcode の
+# $fixed と同じ意図: 直近の実測値。live に存在する限り使われない)。
+jq -n \
+  --arg base "$factory_base" \
+  --arg helper "${HOME}/.bin/scripts/omniroute-api-key" \
+  --argjson fixed '[{"id":"static-thrifty","contextWindow":1000000,"maxTokens":65536}]' \
+  --slurpfile src "$factory_src" '
+  [ (($fixed
+      | map(select((.id as $i | ($src[0].combos | map(.id)) | index($i)) == null)))
+      + $src[0].combos)
+    | sort_by(.id) | group_by(.id) | map(.[0])[]
+    | { model: .id, displayName: .id, baseUrl: $base,
+        provider: "generic-chat-completion-api", apiKeyHelper: $helper }
+      + (if .contextWindow == null then {} else { maxContextLimit: .contextWindow } end)
+      + (if .maxTokens == null then {} else { maxOutputTokens: .maxTokens } end)
+  ]' >"$factory_entries" \
+  || die "failed to build droid customModels from $factory_src (existing lists left untouched)"
+
+factory_json="$FACTORY_JSON"
+if [[ ! -f $factory_json ]]; then
+  factory_diff=1 # 設定ファイルが無ければ必ず作る
+elif ! jq -e 'type == "object" and ((.customModels // []) | type) == "array"' \
+  "$factory_json" >/dev/null 2>&1; then
+  factory_skip="is not JSON with a customModels array; fix it by hand (an invalid settings.json is droid's own concern)"
+else
+  # 現在の omniroute エントリを正規形 (キー整列 + model 昇順) で比べる。
+  # context の揺れ (1000000 <-> 1048576) で droid だけが毎回書き換わるのを
+  # 防ぐ判定は JSON 側の hysteresis が担い、ここでは生成物そのものを比べる。
+  factory_current="$tmp.factory.current"
+  jq --arg base "$factory_base" \
+    '[.customModels[]? | select(type == "object" and .baseUrl == $base)]' \
+    "$factory_json" >"$factory_current" \
+    || die "failed to read the omniroute customModels from $factory_json (existing lists left untouched)"
+  if ! diff -q <(jq -cS 'sort_by(.model)' "$factory_entries") \
+    <(jq -cS 'sort_by(.model)' "$factory_current") >/dev/null; then
+    factory_diff=1
+  fi
+fi
+
+if [[ -n $factory_skip ]]; then
+  echo "omniroute-combos: droid: $factory_json $factory_skip; not updating droid" >&2
+fi
+
 # vix の providers.json への書き込み。呼び出し側で vix_diff==1 を確認してから
 # 使う。omniroute provider の models 配列の外は 1 バイトも変えない。
 update_vix_models() {
@@ -408,8 +485,101 @@ update_vix_models() {
   mv -f "$vix_new" "$vix_target"
 }
 
+# droid ( ~/.factory/settings.json ) への書き込み。呼び出し側で factory_diff==1
+# を確認してから使う。customModels のうち omniroute baseUrl を持つエントリと
+# customModels 配列自体の外は 1 バイトも変えない。ファイルが無い (または
+# customModels キーが無い) ときは customModels だけの最小 settings.json を作る
+# (droid は他のキーを自前で追加するので、generator は「無ければ最小で作る」の
+# みを担う)。
+#
+# 検算の対象は「読んだ時点のスナップショット」であって再読した f_target では
+# ない。omniroute エントリの分類は baseUrl に依存するため、書き込み待ちの間に
+# 別実行 (別 baseUrl での実行・競合) がファイルを差し替えると、再読した対象の
+# omniroute エントリが「ユーザエントリ」側に回って検算が誤爆する (S19 で実測:
+# 6 並列 × 2 base で全 run が refusing で失敗)。スナップショットからの
+# 検算にすることで、競合時は「最後の writer が勝つ・その内容で完全」になり、
+# vix / jcode / JSON 配布先と同じ破損なしの語彙に揃う。
+update_factory_models() {
+  local f_target="$FACTORY_JSON"
+  if [[ -L $f_target ]]; then
+    f_target="$(readlink -f "$f_target")" \
+      || die "$FACTORY_JSON is a dangling symlink; fix it by hand (left untouched)"
+  fi
+  # diff 判定時と書き込み時の間に droid 自身が settings.json を作り替える競合
+  # を縮めるため、読む直前にもう一度だけ形状を見る。この瞬間に JSON で
+  # なくなったなら手を出さない (次の timer 周期で diff からやり直す)。
+  if [[ -f $f_target ]] \
+    && ! jq -e 'type == "object"' "$f_target" >/dev/null 2>&1; then
+    echo "omniroute-combos: droid: $f_target is no longer a JSON object; not updating droid" >&2
+    return 0
+  fi
+  # 一時ファイル名は PID 付きで一意 (update_vix_models と同じ理由)。
+  local f_new="$f_target.new.$$"
+  local f_snap="$f_target.new.$$.snap"
+  f_entries="$factory_entries"
+  if [[ -f $f_target ]]; then
+    cp "$f_target" "$f_snap"
+    jq --arg base "$factory_base" --slurpfile models "$f_entries" '
+      . + { customModels: (
+        [ .customModels[]?
+          | select((type == "object" and .baseUrl == $base) | not)
+        ] + $models[0] )
+      }
+    ' "$f_snap" >"$f_new" || {
+      rm -f "$f_new" "$f_snap"
+      die "failed to update the omniroute customModels in $f_target (left untouched)"
+    }
+
+    # 検算 1a: customModels 配列の外 (トップレベルの他のキー) は元と完全に一致
+    # すること。customModels を丸ごと del して比べる (中身は 1b / 2 で見る)。
+    if ! diff -q <(jq -S 'del(.customModels)' "$f_snap") \
+      <(jq -S 'del(.customModels)' "$f_new") >/dev/null; then
+      rm -f "$f_new" "$f_snap"
+      die "refusing to write $f_target: something other than customModels changed"
+    fi
+
+    # 検算 1b: omniroute 以外のユーザエントリは元の並びのまま 1 件も失われない
+    # こと。空配列化した customModels は「無し」等価として扱う (元ファイルが
+    # customModels 無しだったとき、新ファイルの空配列が余計な差分になるため)。
+    factory_user_entries_at() {
+      jq -S --arg base "$factory_base" '
+        ((.customModels // []) | map(select((type == "object" and .baseUrl == $base) | not)))
+        | if length == 0 then empty else . end
+      ' "$1"
+    }
+    if ! diff -q <(factory_user_entries_at "$f_snap") \
+      <(factory_user_entries_at "$f_new") >/dev/null; then
+      rm -f "$f_new" "$f_snap"
+      die "refusing to write $f_target: user custom models changed"
+    fi
+
+    # 検算 2: 新しいファイルが JSON として妥当で、omniroute エントリが生成物
+    # そのものであること (順序は正規化して比べる)。
+    jq -e --arg base "$factory_base" --slurpfile models "$f_entries" '
+      type == "object" and (.customModels | type) == "array" and
+      ([ .customModels[] | select(type == "object" and .baseUrl == $base) ]
+       | sort_by(.model)) == ($models[0] | sort_by(.model))
+    ' "$f_new" >/dev/null || {
+      rm -f "$f_new" "$f_snap"
+      die "refusing to write $f_target: the new omniroute customModels do not match the generated list"
+    }
+
+    # 既存のパーミッションを引き継いで (緩めないで) 原子的に差し替える。
+    chmod --reference="$f_target" "$f_new"
+    mv -f "$f_new" "$f_target"
+    rm -f "$f_snap"
+  else
+    mkdir -p "$(dirname "$f_target")"
+    jq -n --slurpfile models "$f_entries" '{ customModels: $models[0] }' >"$f_new" \
+      || { rm -f "$f_new" "$f_snap"; die "failed to create $f_target (left untouched)"; }
+    chmod 0644 "$f_new"
+    mv -f "$f_new" "$f_target"
+    rm -f "$f_snap"
+  fi
+}
+
 if [[ $mode == check ]]; then
-  if [[ $diff_found == 1 || $vix_diff == 1 ]]; then
+  if [[ $diff_found == 1 || $vix_diff == 1 || $factory_diff == 1 ]]; then
     echo "omniroute-combos: client lists are stale ($count combos available)" >&2
     exit 2
   fi
@@ -417,11 +587,18 @@ if [[ $mode == check ]]; then
 fi
 
 if [[ $diff_found == 0 ]]; then
-  # cache/dsh/opencode/jcode のどれも更新不要。vix だけが差分を持つ場合は
-  # ここに来るので、vix だけ書いて終わる (他クライアントは触らない)。
-  if [[ $vix_diff == 1 ]]; then
+  # cache/dsh/opencode/jcode のどれも更新不要。vix / droid だけが差分を持つ
+  # 場合はここに来るので、その分だけ書いて終わる (他クライアントは触らない)。
+  if [[ $vix_diff == 1 && $factory_diff == 1 ]]; then
+    update_vix_models
+    update_factory_models
+    echo "omniroute-combos: updated the omniroute parts of $VIX_JSON, $FACTORY_JSON only ($count combos; vix は vixd 再起動、droid は実行中セッション外で反映)"
+  elif [[ $vix_diff == 1 ]]; then
     update_vix_models
     echo "omniroute-combos: updated the omniroute models array in $VIX_JSON only ($count combos; vix は vixd 再起動で反映)"
+  elif [[ $factory_diff == 1 ]]; then
+    update_factory_models
+    echo "omniroute-combos: updated the omniroute customModels in $FACTORY_JSON only ($count combos; droid は次回のモデル解決から反映)"
   else
     echo "omniroute-combos: $count combos, already up to date"
   fi
@@ -438,6 +615,11 @@ done
 # 差分なら上の exit 0 の前で書いて終わっている)。
 if [[ $vix_diff == 1 ]]; then
   update_vix_models
+fi
+
+# droid 側も同様 (factory だけの差分なら上の exit 0 の前で書いて終わる)。
+if [[ $factory_diff == 1 ]]; then
+  update_factory_models
 fi
 
 # jcode の config.toml を書き換える。区間の外は 1 バイトも変えない。
@@ -632,4 +814,4 @@ fi
 chmod 0644 "$jcode_new"
 mv -f "$jcode_new" "$JCODE_CONFIG"
 
-echo "omniroute-combos: updated $count combos -> $OPENCODE_JSON, $JCODE_CONFIG${vix_diff:+, $VIX_JSON} (opencode / jcode / vix は再起動で反映)"
+echo "omniroute-combos: updated $count combos -> $OPENCODE_JSON, $JCODE_CONFIG${vix_diff:+, $VIX_JSON}${factory_diff:+, $FACTORY_JSON} (opencode / jcode / vix / droid は再起動または次回モデル解決で反映)"

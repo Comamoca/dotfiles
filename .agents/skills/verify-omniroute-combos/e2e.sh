@@ -3,14 +3,19 @@
 # "Write side" 表を再測定するためのハーネス。
 #
 # skill (verify-omniroute-combos) の隔離レシピに従い、HOME / XDG_CONFIG_HOME /
-# XDG_CACHE_HOME / DSH_HOME / VIX_HOME / OMNIROUTE_URL をすべて sandbox へ向ける。
+# XDG_CACHE_HOME / DSH_HOME / VIX_HOME / FACTORY_HOME / OMNIROUTE_URL を
+# すべて sandbox へ向ける。
 # 書き込みは sandbox と $JCODE_SCRATCH_DIR (既定 /tmp) 配下だけ。偽サーバが
-# 127.0.0.1:20997 を bind する。実ファイル (~/.vix/providers.json など 5 本) は
+# 127.0.0.1:20997 を bind する。実ファイル (~/.vix/providers.json など 6 本) は
 # 前後ハッシュ比較で 1 バイトも変わらないことを証明する。
 #
 # 必要: bash / node / curl / jq。リポジトリルートはスクリプト位置から解決する
 # ので、どこから実行してもよい。PASS/FAIL を stdout へ出し、FAIL あれば exit 1。
 set -uo pipefail
+# fixture の作成 (cat >) は umask に依存する。vix や systemd の一部シェルは
+# 0077 で動くので、fixture が 600 になり generator の chmod --reference がその
+# まま維持してしまい S1 の 0644 検証が環境の差で落ちる。基準は 022 で固定。
+umask 022
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$here/../../.." && pwd)
@@ -41,9 +46,10 @@ REAL_CACHE="$HOME/.cache/omniroute/combos.json"
 REAL_DSH="$HOME/.dsh/omniroute-combos.json"
 REAL_OC="$HOME/.config/opencode/omniroute-combos.json"
 REAL_JCODE="$HOME/.jcode/config.toml"
+REAL_FACTORY="$HOME/.factory/settings.json"
 hash_real() {
   local f
-  for f in "$REAL_VIX" "$REAL_CACHE" "$REAL_DSH" "$REAL_OC" "$REAL_JCODE"; do
+  for f in "$REAL_VIX" "$REAL_CACHE" "$REAL_DSH" "$REAL_OC" "$REAL_JCODE" "$REAL_FACTORY"; do
     [[ -f $f ]] && sha256sum "$f" || echo "absent $f"
   done
 }
@@ -53,7 +59,32 @@ hash_real >"$SCRATCH/real.before"
 mkhome() {
   rm -rf "$V"
   mkdir -p "$V/home/.vix" "$V/home/.dsh" "$V/home/.config/opencode" \
-           "$V/home/.cache/omniroute" "$V/home/.jcode"
+           "$V/home/.cache/omniroute" "$V/home/.jcode" "$V/home/.factory"
+  # droid の fixture。テーマ等の settings.json 固有キーと「ユーザの」カスタム
+  # モデル (localhost:1234 = 手動エントリ)、そして 20997 (偽サーバ) を向いた
+  # 生成済み stale エントリを持つ。stale エントリは S1 で生成物に置き換わり、
+  # ユーザエントリは以降の全シナリオで温存される。
+  cat >"$V/home/.factory/settings.json" <<'EOF'
+{
+  "theme": "dark",
+  "customModels": [
+    {
+      "model": "local/nunchaku",
+      "displayName": "Local LLM",
+      "baseUrl": "http://127.0.0.1:1234/v1",
+      "apiKey": "sk-local"
+    },
+    {
+      "model": "auto/best-coding",
+      "displayName": "stale omniroute entry",
+      "baseUrl": "http://127.0.0.1:20997/v1",
+      "apiKey": "stale"
+    }
+  ]
+}
+EOF
+  cp "$V/home/.factory/settings.json" "$SCRATCH/factory.original.json"
+
   cat >"$V/home/.jcode/config.toml" <<'EOF'
 # jcode の設定 (fixture)
 model = "omniroute/static-thrifty"
@@ -122,6 +153,7 @@ SB_DSH="$V/home/.dsh/omniroute-combos.json"
 SB_OC="$V/home/.config/opencode/omniroute-combos.json"
 SB_JCODE="$V/home/.jcode/config.toml"
 SB_VIX="$V/home/.vix/providers.json"
+SB_FACTORY="$V/home/.factory/settings.json"
 
 # --- 偽 OmniRoute サーバ (node) ------------------------------------------------
 PORT=20997
@@ -132,7 +164,8 @@ cat >"$MODELS" <<'EOF'
   {"id": "auto/chat", "owned_by": "combo", "context_length": 1050000},
   {"id": "auto/coding:cheap", "owned_by": "combo", "context_length": 400000},
   {"id": "auto/noctx", "owned_by": "combo"},
-  {"id": "static-thrifty", "owned_by": "combo", "context_length": 1000000},
+  {"id": "static-thrifty", "owned_by": "combo", "context_length": 1000000,
+   "max_output_tokens": 65536},
   {"id": "vendor/x", "owned_by": "openai", "context_length": 128000}
 ]}
 EOF
@@ -155,6 +188,15 @@ EOF
 node "$SCRATCH/server.js" "$PORT" "$MODELS" &
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null; wait $SERVER 2>/dev/null' EXIT
+# 二重起動の検知: 前回の暴走 server が残っていると新しい server は
+# EADDRINUSE で即死し、以降の curl は「古い server」に流れる。古い server は
+# rm -rf 済みの models.json を指すため結果が developer の想定とズレ、S1 から
+# 壊れる。port 先取りで指示を出し、死んだら即異常終了させる。
+sleep 0.3
+if ! kill -0 $SERVER 2>/dev/null; then
+  echo "FAIL: fake server did not start (port $PORT busy? A stale server from a previous run is likely still listening)" >&2
+  exit 2
+fi
 server_up=0
 for _ in $(seq 1 50); do
   if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/v1/models" -o /dev/null 2>/dev/null; then
@@ -177,6 +219,7 @@ run_gen_at() { # $1 = OMNIROUTE_URL の値、残りは generator への引数
     XDG_CACHE_HOME="$V/home/.cache" \
     DSH_HOME="$V/home/.dsh" \
     VIX_HOME="$V/home/.vix" \
+    FACTORY_HOME="$V/home/.factory" \
     OMNIROUTE_URL="$1" \
     OMNIROUTE_ENV_FILE=/nonexistent \
     PATH="/home/coma/.nix-profile/bin:/run/current-system/sw/bin:/usr/bin:/bin" \
@@ -195,8 +238,16 @@ outside_models() { # $1 = file
   jq -S 'del(.providers[] | select(type == "object" and .id == "omniroute") | .models)' "$1"
 }
 hash_sb() {
-  sha256sum "$SB_CACHE" "$SB_DSH" "$SB_OC" "$SB_JCODE" "$SB_VIX" 2>/dev/null \
+  sha256sum "$SB_CACHE" "$SB_DSH" "$SB_OC" "$SB_JCODE" "$SB_VIX" "$SB_FACTORY" 2>/dev/null \
     | awk '{print $1, $2}'
+}
+
+# omniroute エントリの抽出 (/after 正規化)。$1 = file, $2 = baseUrl
+factory_entries_at() {
+  jq -S --arg b "$2" '[.customModels[]? | select(type == "object" and .baseUrl == $b)]' "$1"
+}
+factory_user_entries() {
+  jq -S --arg b "$2" '[(.customModels[]? | select((type == "object" and .baseUrl == $b) | not))] | if length == 0 then empty else . end' "$1"
 }
 
 echo "=== S1: 初回 apply (5 combo) ==="
@@ -206,6 +257,7 @@ rc=$?
 [[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc ($(cat "$SCRATCH/s1.out" "$SCRATCH/s1.err"))"
 grep -q "updated 5 combos" "$SCRATCH/s1.out" && ok "message: 5 combos" || bad "message: $(cat "$SCRATCH/s1.out")"
 grep -qF "$SB_VIX" "$SCRATCH/s1.out" && ok "message names vix path" || bad "message missing vix path: $(cat "$SCRATCH/s1.out")"
+grep -qF "$SB_FACTORY" "$SCRATCH/s1.out" && ok "message names factory path" || bad "message missing factory path: $(cat "$SCRATCH/s1.out")"
 
 specs=$(vix_models_specs)
 [[ $specs == "omniroute/auto/best-coding,omniroute/auto/chat,omniroute/auto/coding:cheap,omniroute/auto/noctx,omniroute/static-thrifty" ]] \
@@ -236,6 +288,35 @@ jq -e '.notes == "top-level extra key" and (.auth_logins | length == 0)
 grep -q 'model = "omniroute/static-thrifty"' "$SB_JCODE" && ok "jcode 区間外の本文は残っている" || bad "jcode 区間外が消えた"
 [[ $(grep -c '^id = "auto/best-coding"' "$SB_JCODE") == 1 ]] \
   && ok "jcode: 区間外二重定義は削除 (block 内だけに 1 件)" || bad "jcode 二重定義: $(grep -c '^id = "auto/best-coding"' "$SB_JCODE") 件"
+
+FB="http://127.0.0.1:20997/v1"
+jq -e --arg b "$FB" --arg h "$V/home/.bin/scripts/omniroute-api-key" '
+  .theme == "dark" and
+  ([.customModels[] | select(.baseUrl == $b) | .model] | sort) ==
+    (["auto/best-coding","auto/chat","auto/coding:cheap","auto/noctx","static-thrifty"] | sort) and
+  ([.customModels[] | select(.baseUrl == $b) | .provider]
+   | all(. == "generic-chat-completion-api")) and
+  ([.customModels[] | select(.baseUrl == $b) | .apiKeyHelper == $h]
+   | all) and
+  ([.customModels[] | select(.baseUrl == $b) | has("apiKey")] | all(. == false))
+' "$SB_FACTORY" >/dev/null && ok "factory: 5 combo に置換 (stale apiKey 消失)" || bad "factory entries: $(jq . "$SB_FACTORY")"
+
+factory_entry_field() { # $1=model, $2=jq path
+  jq -r --arg b "$FB" --arg m "$1" '[.customModels[] | select(.baseUrl == $b and .model == $m)][0] | '"$2" "$SB_FACTORY"
+}
+[[ $(factory_entry_field "auto/coding:cheap" '.maxContextLimit') == 400000 ]] \
+  && ok "factory: coding:cheap maxContextLimit=400000" || bad "factory coding:cheap"
+[[ $(factory_entry_field "auto/noctx" 'has("maxContextLimit")') == false ]] \
+  && ok "factory: noctx は maxContextLimit キー無し" || bad "factory noctx"
+[[ $(factory_entry_field "static-thrifty" '.maxContextLimit') == 1000000 \
+   && $(factory_entry_field "static-thrifty" '.maxOutputTokens') == 65536 ]] \
+  && ok "factory: static-thrifty maxContextLimit / maxOutputTokens" || bad "factory static-thrifty"
+jq -e --arg b "http://127.0.0.1:1234/v1" '
+  .theme == "dark" and
+  ([.customModels[] | select(.baseUrl == $b)] | length) == 1 and
+  ([.customModels[] | select(.baseUrl == $b)][0].apiKey == "sk-local")
+' "$SB_FACTORY" >/dev/null && ok "factory: theme / ユーザエントリ (local/nunchaku) 温存" \
+  || bad "factory の customModels 外が変わった"
 
 echo "=== S2: 再 apply は冪等 ==="
 hash_sb >"$SCRATCH/s2.before"
@@ -308,7 +389,7 @@ out=$(run_gen); rc=$?
 [[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc"
 [[ $out == *"already up to date"* ]] && ok "再実行は already up to date (vix も書き換えない)" || bad "out: $out"
 hash_sb >"$SCRATCH/s8b.after"
-diff -q "$SCRATCH/s8b.before" "$SCRATCH/s8b.after" >/dev/null && ok "全 5 ファイル不変 (churn なし)" || bad "揺れ後に毎回書き換わる"
+diff -q "$SCRATCH/s8b.before" "$SCRATCH/s8b.after" >/dev/null && ok "全 6 ファイル不変 (churn なし)" || bad "揺れ後に毎回書き換わる"
 run_gen --check; [[ $? == 0 ]] && ok "--check も exit 0" || bad "--check exit != 0"
 
 echo "=== S9: providers.json 破損 + 変化なしなら全員維持・skip 注意 ==="
@@ -384,6 +465,79 @@ out=$(run_gen); rc=$?
 echo "=== S15: 未知オプションは exit 64 ==="
 run_gen --bogus >/dev/null 2>&1; [[ $? == 64 ]] && ok "exit 64" || bad "exit != 64"
 
+echo "=== SF1: droid だけ stale (stale エントリ復元) ==="
+# factory.original.json は「20997 向け stale エントリ + ユーザエントリ + theme」
+# の fixture。これを戻すと omniroute エントリの中身が生成物と食い違う。
+cp "$SCRATCH/factory.original.json" "$SB_FACTORY"
+hash_sb >"$SCRATCH/sf1.before"
+grep -v "settings.json" "$SCRATCH/sf1.before" >"$SCRATCH/sf1.others" || true
+out=$(run_gen 2>"$SCRATCH/sf1.err"); rc=$?
+[[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc"
+[[ $out == *"only"* && $out == *"7 combos"* && $out == *"$SB_FACTORY"* ]] \
+  && ok "message: factory only (7 combos)" || bad "out: $out"
+[[ $(factory_entry_field "auto/noctx" 'has("maxContextLimit")') == false ]] \
+  && ok "stale エントリが生成物に置き換わった" || bad "stale が残った"
+hash_sb >"$SCRATCH/sf1.after"
+grep -v "settings.json" "$SCRATCH/sf1.after" >"$SCRATCH/sf1.others.after" || true
+diff -q "$SCRATCH/sf1.others" "$SCRATCH/sf1.others.after" >/dev/null \
+  && ok "cache/dsh/opencode/jcode/vix は不変" || bad "他クライアントまで書き換わった"
+run_gen --check; [[ $? == 0 ]] && ok "再 check は exit 0" || bad "check exit != 0"
+
+echo "=== SF2: settings.json が無いなら customModels だけで作る ==="
+rm -f "$SB_FACTORY"
+hash_sb >"$SCRATCH/sf2.before"
+out=$(run_gen 2>"$SCRATCH/sf2.err"); rc=$?
+[[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc"
+[[ $(jq -r 'keys | join(",")' "$SB_FACTORY") == "customModels" ]] \
+  && ok "トップレベルは customModels のみ" || bad "keys: $(jq -r 'keys | join(",")' "$SB_FACTORY")"
+[[ $(jq '.customModels | length' "$SB_FACTORY") == 7 ]] \
+  && ok "7 combo 作成" || bad "count: $(jq '.customModels | length' "$SB_FACTORY")"
+[[ $(jq '[.customModels[] | select(.apiKeyHelper == "NOPE")] | length' "$SB_FACTORY") == 0 \
+   && $(jq '[.customModels[] | .apiKeyHelper | endswith("/.bin/scripts/omniroute-api-key")] | all' "$SB_FACTORY") == true ]] \
+  && ok "apiKeyHelper は omniroute-api-key を指す" || bad "apiKeyHelper"
+hash_sb >"$SCRATCH/sf2.after"
+grep -v "settings.json" "$SCRATCH/sf2.after" >"$SCRATCH/sf2.others.after" || true
+diff -q "$SCRATCH/sf1.others" "$SCRATCH/sf2.others.after" >/dev/null \
+  && ok "他クライアントは不変" || bad "他クライアントが変わった"
+
+echo "=== SF3: settings.json が壊れているなら skip して触らない ==="
+head -c 20 "$SB_FACTORY" >"$SB_FACTORY.tmp" && mv "$SB_FACTORY.tmp" "$SB_FACTORY"
+hash_sb >"$SCRATCH/sf3.before"
+out=$(run_gen 2>"$SCRATCH/sf3.err"); rc=$?
+[[ $rc == 0 ]] && ok "exit 0 (死なない)" || bad "exit=$rc"
+grep -q "droid: .*not JSON with a customModels array" "$SCRATCH/sf3.err" \
+  && grep -q "not updating droid" "$SCRATCH/sf3.err" && ok "skip 注意表示" \
+  || bad "stderr: $(cat "$SCRATCH/sf3.err")"
+hash_sb >"$SCRATCH/sf3.after"
+diff -q "$SCRATCH/sf3.before" "$SCRATCH/sf3.after" >/dev/null \
+  && ok "何も書いていない" || bad "書き換わった"
+
+echo "=== SF4: customModels が配列でないなら skip して触らない ==="
+printf '{"theme":"dark","customModels":"oops"}\n' >"$SB_FACTORY"
+hash_sb >"$SCRATCH/sf4.before"
+out=$(run_gen 2>"$SCRATCH/sf4.err"); rc=$?
+[[ $rc == 0 ]] && ok "exit 0 (死なない)" || bad "exit=$rc"
+grep -q "droid: .*not JSON with a customModels array" "$SCRATCH/sf4.err" && ok "skip 注意表示" \
+  || bad "stderr: $(cat "$SCRATCH/sf4.err")"
+hash_sb >"$SCRATCH/sf4.after"
+diff -q "$SCRATCH/sf4.before" "$SCRATCH/sf4.after" >/dev/null \
+  && ok "何も書いていない" || bad "書き換わった"
+
+echo "=== SF5: settings.json が symlink でもリンク先を書く ==="
+jq --arg b "$FB" '.customModels = ([.customModels[] | select(.baseUrl != $b)])' \
+  "$SCRATCH/factory.original.json" >"$SCRATCH/factory.linked.json"
+[[ -s $SCRATCH/factory.linked.json ]] && ok "fixture 準備 OK" || bad "fixture 作成失敗"
+rm -f "$SB_FACTORY"
+ln -s "$SCRATCH/factory.linked.json" "$SB_FACTORY"
+out=$(run_gen 2>"$SCRATCH/sf5.err"); rc=$?
+[[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc: $(cat "$SCRATCH/sf5.err")"
+[[ -L $SB_FACTORY ]] && ok "symlink は置き換わっていない" || bad "symlink が消えた"
+[[ $(readlink -f "$SB_FACTORY") == "$SCRATCH/factory.linked.json" ]] && ok "リンク先は不変" || bad "リンク先が変わった"
+[[ $(jq --arg b "$FB" '[.customModels[] | select(.baseUrl == $b)] | length' "$SCRATCH/factory.linked.json") == 7 ]] \
+  && ok "リンク先に 7 combo 追加" || bad "リンク先が更新されていない"
+[[ $(jq -r '.theme' "$SCRATCH/factory.linked.json") == "dark" ]] \
+  && ok "リンク先: theme 温存" || bad "theme が消えた"
+
 echo "=== S17: サーバ到達不能なら全ターゲット無変更で exit 1 ==="
 hash_sb >"$SCRATCH/s17.before"
 DEAD_URL="http://127.0.0.1:20996"
@@ -392,7 +546,7 @@ out=$(run_gen_at "$DEAD_URL" 2>"$SCRATCH/s17.err"); rc=$?
 grep -q "cannot reach $DEAD_URL/v1/models (existing lists left untouched)" "$SCRATCH/s17.err" \
   && ok "診断は既定の形" || bad "stderr 末尾: $(tail -1 "$SCRATCH/s17.err")"
 hash_sb >"$SCRATCH/s17.after"
-diff -q "$SCRATCH/s17.before" "$SCRATCH/s17.after" >/dev/null && ok "全 5 ファイル無変更" || bad "到達不能時に書き換えた"
+diff -q "$SCRATCH/s17.before" "$SCRATCH/s17.after" >/dev/null && ok "全 6 ファイル無変更" || bad "到達不能時に書き換えた"
 
 echo "=== S18: --print は JSON を出すだけで何も書かない ==="
 hash_sb >"$SCRATCH/s18.before"
@@ -401,7 +555,7 @@ out=$(run_gen --print); rc=$?
 jq -e '.combos | type == "array"' <<<"$out" >/dev/null \
   && ok "combos JSON を stdout へ ($(jq '.combos|length' <<<"$out") 件)" || bad "stdout 形式: $(head -c 120 <<<"$out")"
 hash_sb >"$SCRATCH/s18.after"
-diff -q "$SCRATCH/s18.before" "$SCRATCH/s18.after" >/dev/null && ok "全 5 ファイル無変更" || bad "--print が書き込んだ"
+diff -q "$SCRATCH/s18.before" "$SCRATCH/s18.after" >/dev/null && ok "全 6 ファイル無変更" || bad "--print が書き込んだ"
 
 echo "=== S19: 同時実行ストーム (2 サーバ × 3 並列 × 3 ラウンド) ==="
 # timer 実行中に手動実行が重なる状況をモデル化。2 サーバは「combo 追加が fetch 間に
@@ -450,6 +604,10 @@ done
 grep -q 'model = "omniroute/static-thrifty"' "$SB_JCODE" \
   || { bad "storm 後に jcode 区間外が消えた"; all_ok=0; }
 jq -e . "$SB_VIX" >/dev/null 2>&1 || { bad "storm 後に vix providers.json が壊れた"; all_ok=0; }
+jq -e 'type == "object" and (.customModels | type) == "array"' "$SB_FACTORY" >/dev/null 2>&1 \
+  || { bad "storm 後に droid settings.json が壊れた"; all_ok=0; }
+jq -e '.theme == "dark" and ([.customModels[] | select(.baseUrl == "http://127.0.0.1:1234/v1" and .apiKey == "sk-local")] | length) == 1' \
+  "$SB_FACTORY" >/dev/null 2>&1 || { bad "storm 後に factory の theme / ユーザエントリが消えた"; all_ok=0; }
 diff -q <(outside_models "$SCRATCH/providers.original.json") <(outside_models "$SB_VIX") >/dev/null \
   || { bad "storm 後に vix の models の外が変わった"; all_ok=0; }
 [[ $all_ok == 1 ]] && ok "storm 後も全ターゲット有効 (マーカー 1 組・vix 領域外不変)"
@@ -485,7 +643,7 @@ fetch_guard_case() { # $1=port $2=bad body file $3=期待 stderr 断片 $4=case 
   fi
   hash_sb >"$SCRATCH/fg.after"
   diff -q "$SCRATCH/fg.before" "$SCRATCH/fg.after" >/dev/null \
-    && ok "$4: 全 5 ファイル無変更" || bad "$4: 異常 body で書き換えた"
+    && ok "$4: 全 6 ファイル無変更" || bad "$4: 異常 body で書き換えた"
 }
 # 4 形を順に立ち上げて実行 (各 case ごとに server を起動して即 kill)。
 echo '<html><body>proxy error</body></html>' >"$SCRATCH/bad-html.json"
@@ -503,13 +661,14 @@ echo "(concat case の実際の診断: ${concat_msg:-<なし>})"
 echo "=== S16: 実ファイルへの漏れはない ==="
 hash_real >"$SCRATCH/real.after"
 if diff -q "$SCRATCH/real.before" "$SCRATCH/real.after" >/dev/null; then
-  ok "実環境の 5 ファイルは不変"
+  ok "実環境の 6 ファイルは不変"
 else
   bad "実ファイルが変わった:"
   diff "$SCRATCH/real.before" "$SCRATCH/real.after"
 fi
-# 生成物・テンポラリも sandbox 外に出ていないか (一時ファイル名は .new.<pid> 形式)
+# 生成物・テンポラリも sandbox 外に出ていないか (一時ファイル名は .new.$<pid> 形式)
 ls "$HOME"/.vix/providers.json.new* 2>/dev/null && bad "~/.vix に .new 残留" || ok ".new の残留なし"
+ls "$HOME"/.factory/settings.json.new* 2>/dev/null && bad "~/.factory に .new 残留" || ok ".new の残留なし (factory)"
 
 echo
 if [[ $fail == 0 ]]; then

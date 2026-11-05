@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# droid (Factory CLI) の apiKeyHelper 用ラッパ。
+#
+# ~/.factory/settings.json の customModels[].apiKeyHelper に絶対パスで渡され、
+# droid がモデル解決のたび (TTL 既定 5 分、401 時に再実行) に起動する。stdout が
+# そのまま資格情報になるので、トークン以外は何も出力してはいけない (失敗時は
+# droid 側で short cooldown に入る)。鍵の正本は omniroute-combos と同じ sops
+# 配備の omniroute.env。環境変数が既に設定されているならそちらを優先する。
+#
+# dsh / opencode の apiKeyEnv と違い、droid を起動するシェルが OMNIROUTE_API_KEY
+# を export していない場合でも動くように、env ファイルを自分で読む。
+set -euo pipefail
+
+key="${OMNIROUTE_API_KEY:-}"
+if [[ -z $key ]]; then
+  env_file="${OMNIROUTE_ENV_FILE:-/run/user/$(id -u)/omniroute.env}"
+  if [[ ! -r $env_file ]]; then
+    echo "omniroute-api-key: $env_file is not readable and OMNIROUTE_API_KEY is unset" >&2
+    exit 1
+  fi
+  key="$(sed -n 's/^OMNIROUTE_API_KEY=//p' "$env_file" | head -n 1)"
+fi
+if [[ -z $key ]]; then
+  echo "omniroute-api-key: cannot resolve OMNIROUTE_API_KEY (env unset and env file empty or missing)" >&2
+  exit 1
+fi
+printf '%s' "$key"
