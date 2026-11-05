@@ -160,7 +160,18 @@ Deliberately out of scope, each for a reason:
 - **Consumers**: the opencode plugin `config/opencode/plugins/omniroute-combos.ts`,
   the dsh `models: !!js ...` expression, the jcode config.toml block, and the
   vix omniroute `models` array in `~/.vix/providers.json`. A correct verdict
-  can still break a consumer.
+  can still break a consumer. Measured once, live, on 2026-11-06 (no
+  automation for this — re-do it by hand after touching the write side or a
+  consumer): `opencode models` (1.19.5) listed all 50 expected `omniroute/`
+  combos with zero missing, including the just-distributed `auto/subscription`;
+  the real dsh profile expression re-evaluated dsh-style (`new Function` +
+  `with(ctx)` + `eval` — note the wrapper needs a `return` for the value to
+  escape the `with` block) returned the same 50 from
+  `~/.dsh/omniroute-combos.json` (`auto/subscription` contextWindow 872000,
+  `static-thrifty` default present); the real `~/.jcode/config.toml` block held
+  exactly one marker pair and the 50 ids and parsed under `tomllib`; and vixd
+  logged no `[providers]` fallback warning across restarts, i.e. the daemon
+  parsed the generated `providers.json` cleanly.
 - **Concurrency**: two overlapping timer runs. Nothing here serialises them.
 - **Negative values.** The product treats every pair of negative numbers as a
   change: with `$a = -5`, `$a * 2 = -10`, so `$b > -10` is true for every
