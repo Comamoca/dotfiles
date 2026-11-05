@@ -138,8 +138,11 @@ in
   #              を直接書き込む (区間の外は触らない)
   #   vix      : ~/.vix/providers.json の omniroute provider の models 配列だけを
   #              書き換える (プロバイダー登録や auth_logins は触らない)。
-  #              vix は /v1/models の自動発見も providers.json の hot reload も
-  #              無い (vix 0.6.1) ので、反映には vixd の再起動が要る
+  #              選択自体は Models タブのライブ探索 (local:true) と prefix 解析で
+  #              最初から可能。models 配列は自動 compaction の context window の
+  #              正本 (カタログ外は compaction が黙って無効化、旧手書き値は閾値が
+  #              狂う) なので combo ごとの実測値を配る。registry は起動時にしか
+  #              読まないため、反映には vixd の再起動が要る
   #
   # 再起動なしで反映されるのは opencode のみ (dsh / jcode / vix は再起動が必要)。
   home.file.".bin/scripts/omniroute-combos/omniroute-combos".source =

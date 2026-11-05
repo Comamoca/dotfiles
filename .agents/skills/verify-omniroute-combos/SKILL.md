@@ -361,14 +361,29 @@ providers, unknown top-level keys) survived byte-exact under a
 2026-11-06 sandbox scenario, and the write is verified in the script itself
 before the atomic `mv` (outside-models invariant + parse + models match).
 Combo entries are `{spec, display_name, context_window}` with `context_window`
-omitted when the snapshot value is null. vix reads `providers.json` only at
-daemon startup (no hot reload, no `/v1/models` discovery for custom providers
-— vix 0.6.1), so the combos appear after `systemctl --user restart vixd`.
+omitted when the snapshot value is null. vix (0.6.1, source-verified) reads the
+`providers.json` registry only at daemon startup (`cmd/vixd/main.go` calls
+`providers.Configure` once; no hot reload), so the array takes effect after
+`systemctl --user restart vixd`. Note what the array is *for*: selection was
+never blocked — thread model resolution is prefix-based (`Registry.ParseModel`
+consults no catalogue), and `local: true` providers (omniroute is one) are
+live-discovered by the daemon via `GET {base}/models` for the Models tab
+(`internal/daemon/local_providers.go`; measured via the `providers.local_status`
+RPC: reachable, 1224 live models, all 49 combos, context windows absent). What
+only the static array feeds is **auto-compaction**: `maybeAutoCompact` reads
+`Registry.ContextWindow(model)`, which matches the spec against the static
+`models` array alone (`internal/daemon/thread.go` + `registry.go`) — an
+uncatalogued model silently gets no auto-compaction, and the pre-change
+hand-written window (200000 for `auto/best-coding`, really 1050000) fired the
+compaction threshold ~5x early on the default model. The vix target exists to
+distribute correct per-combo windows.
 Production evidence: the real timer run at 2026-11-06 01:18:36 JST logged
 `updated the omniroute models array in /home/coma/.vix/providers.json only
 (49 combos; vix は vixd 再起動で反映)` and left the other four targets
-untouched; `auto/coding:cheap` (absent from the pre-change 2-entry list)
-streamed `provider=omniroute status=200` after the restart.
+untouched (their mtimes stayed at 00:18:35); after the restart the live
+`/v1/models`, the cache snapshot and the vix array matched exactly (49 ids,
+`auto/best-coding` window corrected 200000 -> 1050000), and a thread on
+`auto/coding:cheap` streamed `provider=omniroute status=200`.
 
 ## Proving the check can fail
 

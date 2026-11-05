@@ -273,9 +273,24 @@ else
 fi
 
 # --- vix (~/.vix/providers.json) --------------------------------------------
-# vix はカスタムプロバイダーのモデル一覧を providers.json の静的宣言しか読ま
-# ず、/v1/models の自動発見も hot reload も無い (vix 0.6.1 実測)。combo を
-# 選べるようにするには models 配列をここで書き換え、vixd を再起動する。
+# vix 0.6.1 のモデルまわりは 3 層あり、「静的宣言しか無い」は正しくない
+# (ソース実測。誤解しやすいので最初に整理する):
+#
+#   - 選択: Registry.ParseModel はプロバイダー prefix の解析だけ。カタログ
+#     外の id でも agent frontmatter / set_model で最初から使えた。
+#   - Models タブ (F3): local:true のプロバイダーは daemon が
+#     GET {base}/models をライブ探索し、その一覧を表示する
+#     (internal/daemon/local_providers.go)。omniroute は local:true なので
+#     combo はタブに最初から並ぶ (実測: 1224 model、context_window は null)。
+#   - 自動 compaction: maybeAutoCompact が引く Registry.ContextWindow は
+#     providers.json の静的 models 配列「だけ」を見る (internal/daemon/
+#     thread.go)。カタログ外は window 不明で compaction が黙って無効化され、
+#     旧手書き値 (200000 vs 実測 1050000) は閾値を 5 倍近く早く発火させていた。
+#
+# つまり models 配列の役割は「選択を可能にする」ことではなく、combo ごとの
+# 実測 context window を compaction に配ること。それのためだけにここで書き
+# 換える。registry は起動時にしか読まない (hot reload 無し、cmd/vixd/main.go
+# が providers.Configure を 1 回呼ぶだけ) ので、反映には vixd の再起動が要る。
 #
 # 書き換えるのは omniroute provider の models 配列だけ (jcode のマーカー区間
 # と同じく完全に generator 管理。combo でない id を足しても次の更新で消える)。
@@ -320,8 +335,9 @@ else
   fi
   vix_models="$tmp.vix.models"
   # combo 1 件 = models 1 エントリ。context_window が null のときはキーごと
-  # 出さない (vix は負値を拒否する。null を受け付けず設定全体を reject して
-  # 内蔵デフォルトへ落ちるリスクを避けるため、安全側に倒す)。
+  # 出さない (ModelSpec の context_window は int64 + omitempty で、null も
+  # 省略も同じゼロ値 =「不明」扱い。validateProvider は models 配列を検査
+  # しないのでどちらでも壊れないが、不明なら無いと書く方が正しい)。
   jq '[.combos[]
     | { spec: ("omniroute/" + .id), display_name: .id }
       + (if .contextWindow == null then {} else {context_window: .contextWindow} end)

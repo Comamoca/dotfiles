@@ -120,9 +120,19 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   generator never touches it).
 - The generator runs from `omniroute-combos.timer` (`omniroute.nix`). Run
   `omniroute-combos --check` to see whether the client lists are stale.
-- vix has no `/v1/models` auto-discovery for custom providers and no hot
-  reload of `providers.json` (vix 0.6.1): after the generator updates it,
-  `systemctl --user restart vixd` is required for the new combos to appear.
+- vix (0.6.1, source-verified): model *selection* is prefix-based
+  (`Registry.ParseModel`), and the Models tab (F3) live-discovers `local: true`
+  providers via `GET {base}/models` (`internal/daemon/local_providers.go`) —
+  combos were already selectable there (omniroute is `local: true`). What the
+  static `models` array actually feeds is **auto-compaction**:
+  `maybeAutoCompact` reads `Registry.ContextWindow(model)`, which consults only
+  the static catalogue (`internal/daemon/thread.go`,
+  `internal/providers/registry.go`) — an uncatalogued model silently disables
+  auto-compaction, and a stale window (the hand-written 200000 vs the real
+  1050000) fires the threshold ~5x early. The generator therefore distributes
+  live context windows per combo; because the registry is read only at daemon
+  startup (no hot reload), an update takes effect after
+  `systemctl --user restart vixd`.
   A missing, corrupt, or omniroute-less `providers.json` makes the generator
   skip vix with a stderr note instead of failing the other clients.
 - dsh evaluates `!!js` with `new Function(... "with(ctx) { eval(expr) }")` under
