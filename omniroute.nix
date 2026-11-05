@@ -125,16 +125,23 @@ in
   # OmniRoute で追加した combo を各エージェントのモデル一覧へ配る。
   #
   # OmniRoute は combo を /v1/models に `owned_by: "combo"` として出すが、
-  # クライアント側 (opencode / dsh) のモデル一覧は静的なので、dashboard で
-  # 追加しただけでは選べない。omniroute-combos が一覧を生成し、各クライアントが
-  # それを読むことで、patch / opencode.json を手で書き換えずに追随させる:
+  # クライアント側 (opencode / dsh / jcode / vix) のモデル一覧は静的なので、
+  # dashboard で追加しただけでは選べない。omniroute-combos が一覧を生成し、
+  # 各クライアントがそれを読むことで、patch / opencode.json / providers.json
+  # を手で書き換えずに追随させる:
   #
   #   opencode : config/opencode/plugins/omniroute-combos.ts が config 読込時に
   #              ~/.config/opencode/omniroute-combos.json を読んで models へ足す
   #   dsh      : ~/.dsh/profiles/*/cordis.patch.yml の `models: !!js ...` が
   #              起動時に ~/.dsh/omniroute-combos.json を読む
+  #   jcode    : ~/.jcode/config.toml のマーカー区間に [[providers.omniroute.models]]
+  #              を直接書き込む (区間の外は触らない)
+  #   vix      : ~/.vix/providers.json の omniroute provider の models 配列だけを
+  #              書き換える (プロバイダー登録や auth_logins は触らない)。
+  #              vix は /v1/models の自動発見も providers.json の hot reload も
+  #              無い (vix 0.6.1) ので、反映には vixd の再起動が要る
   #
-  # 再起動なしで反映されるのは opencode のみ (dsh は再起動が必要)。
+  # 再起動なしで反映されるのは opencode のみ (dsh / jcode / vix は再起動が必要)。
   home.file.".bin/scripts/omniroute-combos/omniroute-combos".source =
     config.lib.file.mkOutOfStoreSymlink "/${homeDirectory}/.ghq/github.com/Comamoca/dotfiles/bin/scripts/omniroute-combos/omniroute-combos";
 

@@ -37,6 +37,7 @@ Useful variants:
 bash .agents/skills/verify-omniroute-combos/run-checks.sh --verbose  # ~10s, one line per case
 bash .agents/skills/verify-omniroute-combos/run-checks.sh --deep     # ~20s, 1435 cases
 bash .agents/skills/verify-omniroute-combos/run-checks.sh --product /tmp/variant  # check a modified copy
+bash .agents/skills/verify-omniroute-combos/e2e.sh              # ~5s, full end-to-end (see "Write side")
 ```
 
 `--product` is what makes the check testable: point it at a scratch copy to see
@@ -47,7 +48,8 @@ fail. Never edit the real script to test it.
 
 The paths the generator writes are resolved through several independent
 variables, not just `HOME`: `XDG_CONFIG_HOME` (opencode), `XDG_CACHE_HOME`
-(the cache copy) and `DSH_HOME` (dsh). Setting only `HOME` is **not** isolation:
+(the cache copy), `DSH_HOME` (dsh) and `VIX_HOME` (vix, default `$HOME/.vix`).
+Setting only `HOME` is **not** isolation:
 a shell with `XDG_CONFIG_HOME` already exported keeps writing to the real
 `~/.config/opencode/omniroute-combos.json`. On 2026-11-01 a test that set only
 `HOME` replaced the real 49-combo list with 2 fake combos this way, silently,
@@ -70,6 +72,7 @@ env -i HOME="$V/home" \
   XDG_CONFIG_HOME="$V/home/.config" \
   XDG_CACHE_HOME="$V/home/.cache" \
   DSH_HOME="$V/home/.dsh" \
+  VIX_HOME="$V/home/.vix" \
   OMNIROUTE_URL=http://127.0.0.1:20997 \
   OMNIROUTE_ENV_FILE=/nonexistent \
   PATH=/home/coma/.nix-profile/bin:/run/current-system/sw/bin:/usr/bin:/bin \
@@ -91,7 +94,8 @@ section below separates the two.
   temporary directory, extracts the `meaningful_change()` definition with `awk`,
   loads it with `eval`, and calls it with `$tmp`/`$old` pointing at scratch
   files. The generator itself is never executed: it contacts OmniRoute and
-  writes into `~/.cache/omniroute`, `~/.dsh` and `~/.config/opencode`.
+  writes into `~/.cache/omniroute`, `~/.dsh`, `~/.config/opencode`,
+  `~/.jcode/config.toml` and `~/.vix/providers.json`.
 - **The verdict is how the shell's `if` reads the function, not the exit code.**
   `meaningful_change` is called as `if meaningful_change "$f"; then rewrite`,
   so *rewrite* means the shell's success and *keep* means failure. In the
@@ -133,7 +137,7 @@ strict. So:
 ## Bounds and scope
 
 In scope and exhaustively enumerated: `changed($a; $b)` and the
-`meaningful_change()` body at lines 116-135 of
+`meaningful_change()` body (lines 187-220 as of the sync commit below) of
 `bin/scripts/omniroute-combos/omniroute-combos`. Specifically: the numeric band
 over the values listed above, the non-number branch, an id set that is added to,
 removed from, renamed, emptied or reordered, and both `contextWindow` and
@@ -142,17 +146,21 @@ removed from, renamed, emptied or reordered, and both `contextWindow` and
 Deliberately out of scope, each for a reason:
 
 - **Network behaviour** (`curl`, retry, `GET /v1/models`) and the jq
-  normalisation at lines 81-93. That code runs against a live server; this check
-  never touches it. The observed retry count and stderr shape are recorded under
-  "Fetch-side guard" below, but only as measurements from a local server, not as
-  something `run-checks.sh` asserts.
-- **File installation** at lines 157-161: atomicity, permissions, and whether all
-  three destinations really receive identical bytes. Measured by hand on
-  2026-11-01 and recorded under "Write side" below; still not automated, so
-  nothing here fails if a future change writes only two of the three.
-- **Consumers**: the opencode plugin `config/opencode/plugins/omniroute-combos.ts`
-  and the dsh `models: !!js ...` expression. A correct verdict can still break a
-  consumer.
+  normalisation (from `fetch_models()` through the snapshot extraction,
+  lines 79-140 as of the sync commit below). That code runs against a live
+  server; this check never touches it. The observed retry count and stderr
+  shape are recorded under "Fetch-side guard" below, but only as measurements
+  from a local server, not as something `run-checks.sh` asserts.
+- **File installation** (the `for target in ...` loop, the jcode config.toml
+  writer, and the vix `update_vix_models` writer): atomicity, permissions, and
+  whether all destinations really receive the intended bytes. Measured by
+  hand on 2026-11-01 (JSON/jcode) and 2026-11-06 (vix) and recorded under
+  "Write side" below; still not automated, so nothing here fails if a future
+  change writes only some of the destinations.
+- **Consumers**: the opencode plugin `config/opencode/plugins/omniroute-combos.ts`,
+  the dsh `models: !!js ...` expression, the jcode config.toml block, and the
+  vix omniroute `models` array in `~/.vix/providers.json`. A correct verdict
+  can still break a consumer.
 - **Concurrency**: two overlapping timer runs. Nothing here serialises them.
 - **Negative values.** The product treats every pair of negative numbers as a
   change: with `$a = -5`, `$a * 2 = -10`, so `$b > -10` is true for every
@@ -168,8 +176,9 @@ Deliberately out of scope, each for a reason:
 
 Before reporting anything as a product bug, decide which side is wrong:
 
-1. **Re-read the intent, not the code.** The intent is the comment block at
-   lines 103-115 of the script: a change is "id set differs, or a size moved
+1. **Re-read the intent, not the code.** The intent is the comment block above
+   `meaningful_change()` ("全出力先は同じ内容…", lines 174-186 as of the sync
+   commit below): a change is "id set differs, or a size moved
    beyond 2x/half". `spec.jq` restates that comment. If the comment and the
    product disagree, the product is wrong.
 2. **Reproduce the counterexample with the generator's own output shape.** Every
@@ -198,7 +207,8 @@ A disagreement is only a product bug once steps 1-4 all point at the product.
 
 ### Known finding: the id-set check carries the removed-id case alone
 
-`select($p != null)` at line 129 is unreachable in any way that would matter. An
+`select($p != null)` (line 214 as of the sync commit below) is unreachable in
+any way that would matter. An
 exhaustive search over every combination of empty, single, pair, triple and
 reordered id sets with `null`, `1`, `2` and `1000` in both numeric fields
 returned **zero** inputs where deleting that line changes the verdict. The
@@ -311,10 +321,13 @@ about 13 s.
 
 ## Write side: what an end-to-end run actually guarantees
 
-These were measured on 2026-11-01 with all four roots redirected, so they are
-observations rather than claims derived from reading the code. The automated
-check does not cover them; re-measure by running the recipe above, not by
-editing the real script.
+These were measured on 2026-11-01 with all four roots redirected (JSON/jcode
+rows), and re-measured on 2026-11-06 with `VIX_HOME` added as a fifth root
+(vix rows), so they are observations rather than claims derived from reading
+the code. The automated check does not cover them; re-measure by running
+`bash .agents/skills/verify-omniroute-combos/e2e.sh` (a fake OmniRoute server
+on 127.0.0.1:20997 + the same isolation recipe below, asserting every row of
+this table plus the no-leak hash comparison), not by editing the real script.
 
 | Situation | Observed |
 | --- | --- |
@@ -324,18 +337,38 @@ editing the real script.
 | `--check` right after apply | exit 0, no output |
 | Any destination file missing | `--check` exit 2 (`client lists are stale`), apply recreates it |
 | Any destination file truncated | `--check` exit 2 plus `<path> is not valid JSON; rewriting it` on stderr; apply rewrites it (fixed 2026-11-01) |
+| vix stale, JSON/jcode in sync | apply rewrites **only** `~/.vix/providers.json` (`updated the omniroute models array in ... only`), other four files byte-identical, exit 0; `--check` exits 2 while vix is stale |
+| `~/.vix/providers.json` missing, corrupt, or without exactly one omniroute provider | vix is skipped with a `vix: ... not updating vix` stderr note; other clients still update; exit 0 (measured 2026-11-06: a truncated providers.json during a real combo change did not stop the opencode/dsh/cache/jcode writes) |
+| `~/.vix/providers.json` is a symlink | the link **target** is rewritten through `readlink -f`, the symlink itself survives, permissions are preserved (`chmod --reference`) |
 | Unknown option | exit 64 with `unknown option: --bogus` |
 
 The success message names only the opencode and jcode paths
-(`updated N combos -> .../omniroute-combos.json, .../config.toml`), but the
-cache copy and the dsh copy are written too. Do not read that message as the
-list of files touched; check the files.
+(`updated N combos -> .../omniroute-combos.json, .../config.toml`, plus the
+vix path when it was rewritten), but the cache copy and the dsh copy are
+written too. Do not read that message as the list of files touched; check the
+files.
 
 A first apply also rewrites the jcode block and reports, on stderr,
 `二重定義になる models 宣言を削除した` for any `[[providers.omniroute.models]]`
 table that sat outside the block. That is intended deduplication: the block
 becomes the single source, and non-block content must survive verbatim (the
 fixture's trailing `[tail]` section did).
+
+The vix write replaces the omniroute provider's `models` array and nothing
+else: everything outside it (provider registration, `auth_logins`, other
+providers, unknown top-level keys) survived byte-exact under a
+`del(.providers[] | select(.id == "omniroute") | .models)` comparison in every
+2026-11-06 sandbox scenario, and the write is verified in the script itself
+before the atomic `mv` (outside-models invariant + parse + models match).
+Combo entries are `{spec, display_name, context_window}` with `context_window`
+omitted when the snapshot value is null. vix reads `providers.json` only at
+daemon startup (no hot reload, no `/v1/models` discovery for custom providers
+— vix 0.6.1), so the combos appear after `systemctl --user restart vixd`.
+Production evidence: the real timer run at 2026-11-06 01:18:36 JST logged
+`updated the omniroute models array in /home/coma/.vix/providers.json only
+(49 combos; vix は vixd 再起動で反映)` and left the other four targets
+untouched; `auto/coding:cheap` (absent from the pre-change 2-entry list)
+streamed `provider=omniroute status=200` after the restart.
 
 ## Proving the check can fail
 
@@ -366,7 +399,8 @@ mismatches, which is the finding recorded above, not a gap in the check.
 - Files exercised: `bin/scripts/omniroute-combos/omniroute-combos` only, and
   only through the extracted `meaningful_change()` definition.
 - Functions exercised: `meaningful_change()` and the inner `changed($a; $b)`
-  (lines 116-135). Everything else in the file is out of scope, as listed above.
+  (lines 187-220 as of the sync commit below). Everything else in the file is
+  out of scope, as listed above.
 - Helpers: `.agents/skills/verify-omniroute-combos/run-checks.sh` (driver and
   hand-pinned cases), `.agents/skills/verify-omniroute-combos/spec.jq`
   (independent specification).

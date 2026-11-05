@@ -9,10 +9,14 @@
 #   ~/.dsh/omniroute-combos.json                 (dsh: cordis.patch.yml が参照)
 #   ~/.config/opencode/omniroute-combos.json     (opencode: プラグインが参照)
 #   ~/.jcode/config.toml                         (jcode: マーカー区間だけ書き換え)
+#   ~/.vix/providers.json                        (vix: omniroute provider の
+#                                                models 配列だけ書き換え)
 #
 # 再起動なしで反映されるのは opencode だけ (プラグインがセッション開始時に
 # 読む)。dsh は読み込み済みプロファイルの再起動が必要。jcode は config.toml を
-# 監視しないので、デーモン (サーバ) の再起動が要る。
+# 監視しないので、デーモン (サーバ) の再起動が要る。vix も vixd が
+# providers.json を起動時にしか読まない (hot reload 無し) ので
+# systemctl --user restart vixd が要る。
 #
 # jcode には config.toml の include 機構が無い (断片ファイルを置いても読まれ
 # ない)。そのため config.toml 本体のマーカー区間を直接書き換える。区間の外は
@@ -43,12 +47,16 @@ OPENCODE_JSON="$OPENCODE_DIR/omniroute-combos.json"
 JCODE_CONFIG="$HOME/.jcode/config.toml"
 JCODE_BEGIN="# >>> omniroute-combos (jcode models) >>>"
 JCODE_END="# <<< omniroute-combos (jcode models) <<<"
+# vix の設定は ~/.vix 固定 (vix 側に環境変数は無い) が、検証時の隔離用に
+# だけ VIX_HOME を差し替え可能にしておく。
+VIX_DIR="${VIX_HOME:-$HOME/.vix}"
+VIX_JSON="$VIX_DIR/providers.json"
 
 mode=apply
 case "${1:-}" in
   --check) mode=check ;;
   --print) mode=print ;;
-  -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   "") ;;
   *) echo "omniroute-combos: unknown option: $1" >&2; exit 64 ;;
 esac
@@ -264,8 +272,124 @@ else
   diff_found=1
 fi
 
-if [[ $mode == check ]]; then
+# --- vix (~/.vix/providers.json) --------------------------------------------
+# vix はカスタムプロバイダーのモデル一覧を providers.json の静的宣言しか読ま
+# ず、/v1/models の自動発見も hot reload も無い (vix 0.6.1 実測)。combo を
+# 選べるようにするには models 配列をここで書き換え、vixd を再起動する。
+#
+# 書き換えるのは omniroute provider の models 配列だけ (jcode のマーカー区間
+# と同じく完全に generator 管理。combo でない id を足しても次の更新で消える)。
+# プロバイダー登録 (base_url / credential_methods / wire_format)、auth_logins、
+# 他の provider は一切触らない。
+#
+# vix の差分は JSON/jcode とは別フラグで判定する。そうしないと (a) vix だけ
+# が古いときに cache/dsh/opencode/jcode まで一緒に書き換わり、(b) 逆に vix
+# 起因で exit 2 になったりする。正とする一覧は:
+#
+#   - JSON 側が更新されるときは新 $tmp (他クライアントと同じ内容)
+#   - JSON 側が維持されるときは既存の CACHE_JSON (== 他クライアントが今持っ
+#     ている内容)。context の揺れ (1000000 <-> 1048576) で vix だけが毎回
+#     書き換わるのもこれで防ぐ。
+#
+# providers.json が無い・壊れている・omniroute provider が未登録なら vix は
+# スキップして注意だけ出す (登録は vix 側の一次設定で、generator には再構成
+# できない。スキップは他クライアントの更新を止めない)。vix はパースエラー時
+# に内蔵デフォルトへ落ちるので、壊れたまま放置すると omniroute provider ごと
+# 消える点にも注意。
+vix_diff=0
+vix_src=""
+vix_models=""
+vix_skip=""
+if [[ ! -f $VIX_JSON ]]; then
+  vix_skip="not found; register the omniroute provider by hand first"
+elif ! jq -e 'type == "object" and (.providers | type == "array")' \
+  "$VIX_JSON" >/dev/null 2>&1; then
+  vix_skip="is not JSON with a providers array; fix it by hand (vix falls back to embedded defaults on a parse error)"
+elif ! jq -e 'any(.providers[]; type == "object" and .id == "omniroute")' \
+  "$VIX_JSON" >/dev/null 2>&1; then
+  vix_skip="has no omniroute provider; register it by hand first"
+elif [[ $(jq '[.providers[] | select(type == "object" and .id == "omniroute")] | length' "$VIX_JSON") != 1 ]]; then
+  vix_skip="has more than one omniroute provider; fix it by hand first"
+else
+  # diff_found==0 なら CACHE_JSON は存在して valid (meaningful_change が欠落・
+  # 破損・id 変化・2 倍超の変化をすべて「書き直す」側に倒すため)。
   if [[ $diff_found == 1 ]]; then
+    vix_src="$tmp"
+  else
+    vix_src="$CACHE_JSON"
+  fi
+  vix_models="$tmp.vix.models"
+  # combo 1 件 = models 1 エントリ。context_window が null のときはキーごと
+  # 出さない (vix は負値を拒否する。null を受け付けず設定全体を reject して
+  # 内蔵デフォルトへ落ちるリスクを避けるため、安全側に倒す)。
+  jq '[.combos[]
+    | { spec: ("omniroute/" + .id), display_name: .id }
+      + (if .contextWindow == null then {} else {context_window: .contextWindow} end)
+  ]' "$vix_src" >"$vix_models" \
+    || die "failed to build vix models from $vix_src (existing lists left untouched)"
+  # 現在の models 配列を正規形 (キー整列 + spec 昇順) で比べる。余分なキー・
+  # null とキー無しの揺れ・並び順は同一視し、中身が違えば書き直す。
+  vix_current="$tmp.vix.current"
+  jq '[.providers[] | select(type == "object" and .id == "omniroute")][0].models // []' \
+    "$VIX_JSON" >"$vix_current" \
+    || die "failed to read the omniroute models array from $VIX_JSON (existing lists left untouched)"
+  if ! diff -q <(jq -cS 'sort_by(.spec)' "$vix_models") \
+    <(jq -cS 'sort_by(.spec)' "$vix_current") >/dev/null; then
+    vix_diff=1
+  fi
+fi
+
+if [[ -n $vix_skip ]]; then
+  echo "omniroute-combos: vix: $VIX_JSON $vix_skip; not updating vix" >&2
+fi
+
+# vix の providers.json への書き込み。呼び出し側で vix_diff==1 を確認してから
+# 使う。omniroute provider の models 配列の外は 1 バイトも変えない。
+update_vix_models() {
+  # ~/.vix/providers.json が symlink (dotfiles リポジトリ運用) のときはリンク
+  # 先の中身を書き換える (mv でリンク自体を通常ファイルに置き換えない)。
+  # .new はリンク先と同じディレクトリに置き、mv が rename になるようにする。
+  local vix_target="$VIX_JSON"
+  if [[ -L $vix_target ]]; then
+    vix_target="$(readlink -f "$vix_target")" \
+      || die "$VIX_JSON is a dangling symlink; fix it by hand (left untouched)"
+  fi
+  local vix_new="$vix_target.new"
+  jq --slurpfile models "$vix_models" '
+    .providers |= map(if type == "object" and .id == "omniroute"
+                      then . + {models: $models[0]}
+                      else . end)
+  ' "$vix_target" >"$vix_new" || {
+    rm -f "$vix_new"
+    die "failed to update the omniroute models array in $vix_target (left untouched)"
+  }
+
+  # 検算 1: 両側から omniroute の models を抜くと完全に一致すること。
+  if ! diff -q \
+    <(jq -S 'del(.providers[] | select(type == "object" and .id == "omniroute") | .models)' "$vix_target") \
+    <(jq -S 'del(.providers[] | select(type == "object" and .id == "omniroute") | .models)' "$vix_new") \
+    >/dev/null; then
+    rm -f "$vix_new"
+    die "refusing to write $vix_target: something other than the models array changed"
+  fi
+
+  # 検算 2: 新しいファイルが JSON として妥当で、omniroute の models が生成物
+  # そのものであること。
+  jq -e --slurpfile models "$vix_models" '
+    type == "object" and
+    ([.providers[] | select(type == "object" and .id == "omniroute")][0].models == $models[0])
+  ' "$vix_new" >/dev/null || {
+    rm -f "$vix_new"
+    die "refusing to write $vix_target: the new models array does not match the generated list"
+  }
+
+  # 既存のパーミッションを引き継いで (緩めないで) 原子的に差し替える。
+  chmod --reference="$vix_target" "$vix_new"
+  mv -f "$vix_new" "$vix_target"
+}
+
+if [[ $mode == check ]]; then
+  if [[ $diff_found == 1 || $vix_diff == 1 ]]; then
     echo "omniroute-combos: client lists are stale ($count combos available)" >&2
     exit 2
   fi
@@ -273,7 +397,14 @@ if [[ $mode == check ]]; then
 fi
 
 if [[ $diff_found == 0 ]]; then
-  echo "omniroute-combos: $count combos, already up to date"
+  # cache/dsh/opencode/jcode のどれも更新不要。vix だけが差分を持つ場合は
+  # ここに来るので、vix だけ書いて終わる (他クライアントは触らない)。
+  if [[ $vix_diff == 1 ]]; then
+    update_vix_models
+    echo "omniroute-combos: updated the omniroute models array in $VIX_JSON only ($count combos; vix は vixd 再起動で反映)"
+  else
+    echo "omniroute-combos: $count combos, already up to date"
+  fi
   exit 0
 fi
 
@@ -282,6 +413,12 @@ for target in "$CACHE_JSON" "$DSH_JSON" "$OPENCODE_JSON"; do
   install -m 0644 "$tmp" "$target.new"
   mv -f "$target.new" "$target"
 done
+
+# vix 側に差分があるときだけ書く (JSON 側の更新に引きずられない。vix だけの
+# 差分なら上の exit 0 の前で書いて終わっている)。
+if [[ $vix_diff == 1 ]]; then
+  update_vix_models
+fi
 
 # jcode の config.toml を書き換える。区間の外は 1 バイトも変えない。
 #
@@ -471,4 +608,4 @@ fi
 install -m 0644 "$jcode_new" "$jcode_new.inst" && mv -f "$jcode_new.inst" "$jcode_new"
 mv -f "$jcode_new" "$JCODE_CONFIG"
 
-echo "omniroute-combos: updated $count combos -> $OPENCODE_JSON, $JCODE_CONFIG (opencode / jcode は再起動で反映)"
+echo "omniroute-combos: updated $count combos -> $OPENCODE_JSON, $JCODE_CONFIG${vix_diff:+, $VIX_JSON} (opencode / jcode / vix は再起動で反映)"

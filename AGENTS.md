@@ -105,16 +105,26 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   `cordis.patch.yml` wins over the environment variable (the profile layer is
   applied after the bundle layer).
 
-### OmniRoute Model Lists (opencode / dsh)
+### OmniRoute Model Lists (opencode / dsh / vix)
 
 - **Do not hand-edit model lists** in `~/.config/opencode/opencode.json`
-  (`provider.omniroute.models`) or in `~/.dsh/profiles/*/cordis.patch.yml` to
-  add a combo. Combos are generated from OmniRoute's `GET /v1/models` by
+  (`provider.omniroute.models`), in `~/.dsh/profiles/*/cordis.patch.yml`, or in
+  `~/.vix/providers.json` (the omniroute provider's `models` array) to add a
+  combo. Combos are generated from OmniRoute's `GET /v1/models` by
   `bin/scripts/omniroute-combos/omniroute-combos` and consumed by
-  `config/opencode/plugins/omniroute-combos.ts` (opencode) and the
-  `models: !!js ...` expression in the dsh profiles.
+  `config/opencode/plugins/omniroute-combos.ts` (opencode), the
+  `models: !!js ...` expression in the dsh profiles, the marker block in
+  `~/.jcode/config.toml`, and the omniroute `models` array in
+  `~/.vix/providers.json` (vix; everything else in that file — provider
+  registration, `auth_logins`, other providers — is hand-maintained and the
+  generator never touches it).
 - The generator runs from `omniroute-combos.timer` (`omniroute.nix`). Run
   `omniroute-combos --check` to see whether the client lists are stale.
+- vix has no `/v1/models` auto-discovery for custom providers and no hot
+  reload of `providers.json` (vix 0.6.1): after the generator updates it,
+  `systemctl --user restart vixd` is required for the new combos to appear.
+  A missing, corrupt, or omniroute-less `providers.json` makes the generator
+  skip vix with a stderr note instead of failing the other clients.
 - dsh evaluates `!!js` with `new Function(... "with(ctx) { eval(expr) }")` under
   YAML `JSON_SCHEMA`: no `require` (use `process.getBuiltinModule`), no object
   literals, and no colon-followed-by-space inside the expression.

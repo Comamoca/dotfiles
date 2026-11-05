@@ -1,0 +1,392 @@
+#!/usr/bin/env bash
+# omniroute-combos の end-to-end 検証 (隔離 sandbox) — SKILL.md の
+# "Write side" 表を再測定するためのハーネス。
+#
+# skill (verify-omniroute-combos) の隔離レシピに従い、HOME / XDG_CONFIG_HOME /
+# XDG_CACHE_HOME / DSH_HOME / VIX_HOME / OMNIROUTE_URL をすべて sandbox へ向ける。
+# 書き込みは sandbox と $JCODE_SCRATCH_DIR (既定 /tmp) 配下だけ。偽サーバが
+# 127.0.0.1:20997 を bind する。実ファイル (~/.vix/providers.json など 5 本) は
+# 前後ハッシュ比較で 1 バイトも変わらないことを証明する。
+#
+# 必要: bash / node / curl / jq。リポジトリルートはスクリプト位置から解決する
+# ので、どこから実行してもよい。PASS/FAIL を stdout へ出し、FAIL あれば exit 1。
+set -uo pipefail
+
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+repo_root=$(cd -- "$here/../../.." && pwd)
+
+SCRATCH="${JCODE_SCRATCH_DIR:-/tmp}/vix-combos-e2e"
+rm -rf "$SCRATCH"
+mkdir -p "$SCRATCH"
+V="$SCRATCH/sandbox"
+GEN="$SCRATCH/gen"
+cp "$repo_root/bin/scripts/omniroute-combos/omniroute-combos" "$GEN"
+
+fail=0
+ok()   { echo "PASS: $*"; }
+bad()  { echo "FAIL: $*"; fail=1; }
+
+# --- 実ファイルの漏れ検知用ハッシュ ------------------------------------------
+REAL_VIX="$HOME/.vix/providers.json"
+REAL_CACHE="$HOME/.cache/omniroute/combos.json"
+REAL_DSH="$HOME/.dsh/omniroute-combos.json"
+REAL_OC="$HOME/.config/opencode/omniroute-combos.json"
+REAL_JCODE="$HOME/.jcode/config.toml"
+hash_real() {
+  local f
+  for f in "$REAL_VIX" "$REAL_CACHE" "$REAL_DSH" "$REAL_OC" "$REAL_JCODE"; do
+    [[ -f $f ]] && sha256sum "$f" || echo "absent $f"
+  done
+}
+hash_real >"$SCRATCH/real.before"
+
+# --- sandbox の土台 -----------------------------------------------------------
+mkhome() {
+  rm -rf "$V"
+  mkdir -p "$V/home/.vix" "$V/home/.dsh" "$V/home/.config/opencode" \
+           "$V/home/.cache/omniroute" "$V/home/.jcode"
+  cat >"$V/home/.jcode/config.toml" <<'EOF'
+# jcode の設定 (fixture)
+model = "omniroute/static-thrifty"
+
+[providers.omniroute]
+api_base = "http://127.0.0.1:20128/v1"
+
+[[providers.omniroute.models]]
+id = "auto/best-coding"
+context_window = 1050000
+
+[other]
+x = 1
+EOF
+  cat >"$V/home/.vix/providers.json" <<'EOF'
+{
+  "schema_version": 1,
+  "providers": [
+    {
+      "id": "omniroute",
+      "display_name": "OmniRoute",
+      "model_prefix": "omniroute",
+      "wire_format": "chat_completions",
+      "inference": {
+        "base_url": "http://127.0.0.1:20128/v1",
+        "auth_scheme": "bearer"
+      },
+      "credential_methods": [
+        {
+          "kind": "api_key",
+          "env_var": "OMNIROUTE_API_KEY",
+          "keyring": "omniroute-api-key"
+        }
+      ],
+      "models": [
+        {
+          "spec": "omniroute/auto/best-coding",
+          "display_name": "best-coding",
+          "context_window": 200000
+        },
+        {
+          "spec": "omniroute/auto/chat",
+          "display_name": "chat",
+          "context_window": 200000
+        }
+      ],
+      "local": true
+    },
+    {
+      "id": "other-provider",
+      "display_name": "Other",
+      "models": [
+        { "spec": "other/foo", "display_name": "foo", "context_window": 8192 }
+      ]
+    }
+  ],
+  "auth_logins": [],
+  "notes": "top-level extra key"
+}
+EOF
+  cp "$V/home/.vix/providers.json" "$SCRATCH/providers.original.json"
+}
+
+SB_CACHE="$V/home/.cache/omniroute/combos.json"
+SB_DSH="$V/home/.dsh/omniroute-combos.json"
+SB_OC="$V/home/.config/opencode/omniroute-combos.json"
+SB_JCODE="$V/home/.jcode/config.toml"
+SB_VIX="$V/home/.vix/providers.json"
+
+# --- 偽 OmniRoute サーバ (node) ------------------------------------------------
+PORT=20997
+MODELS="$SCRATCH/models.json"
+cat >"$MODELS" <<'EOF'
+{"data": [
+  {"id": "auto/best-coding", "owned_by": "combo", "context_length": 1050000},
+  {"id": "auto/chat", "owned_by": "combo", "context_length": 1050000},
+  {"id": "auto/coding:cheap", "owned_by": "combo", "context_length": 400000},
+  {"id": "auto/noctx", "owned_by": "combo"},
+  {"id": "static-thrifty", "owned_by": "combo", "context_length": 1000000},
+  {"id": "vendor/x", "owned_by": "openai", "context_length": 128000}
+]}
+EOF
+cat >"$SCRATCH/server.js" <<'EOF'
+const http = require("http");
+const fs = require("fs");
+const port = parseInt(process.argv[2], 10);
+const modelsFile = process.argv[3];
+http.createServer((req, res) => {
+  if (req.url === "/v1/models") {
+    const body = fs.readFileSync(modelsFile);
+    res.writeHead(200, {"Content-Type": "application/json", "Content-Length": body.length});
+    res.end(body);
+  } else {
+    res.writeHead(404, {"Content-Length": 0});
+    res.end();
+  }
+}).listen(port, "127.0.0.1");
+EOF
+node "$SCRATCH/server.js" "$PORT" "$MODELS" &
+SERVER=$!
+trap 'kill $SERVER 2>/dev/null; wait $SERVER 2>/dev/null' EXIT
+server_up=0
+for _ in $(seq 1 50); do
+  if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/v1/models" -o /dev/null 2>/dev/null; then
+    server_up=1; break
+  fi
+  sleep 0.1
+done
+if [[ $server_up != 1 ]]; then
+  echo "FAIL: fake server did not start (node?)"
+  exit 2
+fi
+
+run_gen() { # 引数: --check 等
+  env -i \
+    HOME="$V/home" \
+    XDG_CONFIG_HOME="$V/home/.config" \
+    XDG_CACHE_HOME="$V/home/.cache" \
+    DSH_HOME="$V/home/.dsh" \
+    VIX_HOME="$V/home/.vix" \
+    OMNIROUTE_URL="http://127.0.0.1:$PORT" \
+    OMNIROUTE_ENV_FILE=/nonexistent \
+    PATH="/home/coma/.nix-profile/bin:/run/current-system/sw/bin:/usr/bin:/bin" \
+    bash "$GEN" "$@"
+}
+
+vix_models_specs() {
+  jq -r '[.providers[] | select(.id == "omniroute")][0].models
+         | sort_by(.spec) | map(.spec) | join(",")' "$SB_VIX"
+}
+vix_model_field() { # $1 = spec, $2 = jq path
+  jq -r --arg s "$1" '[.providers[] | select(.id == "omniroute")][0].models
+         | map(select(.spec == $s))[0] | '"$2" "$SB_VIX"
+}
+outside_models() { # $1 = file
+  jq -S 'del(.providers[] | select(type == "object" and .id == "omniroute") | .models)' "$1"
+}
+hash_sb() {
+  sha256sum "$SB_CACHE" "$SB_DSH" "$SB_OC" "$SB_JCODE" "$SB_VIX" 2>/dev/null \
+    | awk '{print $1, $2}'
+}
+
+echo "=== S1: 初回 apply (5 combo) ==="
+mkhome
+run_gen >"$SCRATCH/s1.out" 2>"$SCRATCH/s1.err"
+rc=$?
+[[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc ($(cat "$SCRATCH/s1.out" "$SCRATCH/s1.err"))"
+grep -q "updated 5 combos" "$SCRATCH/s1.out" && ok "message: 5 combos" || bad "message: $(cat "$SCRATCH/s1.out")"
+grep -qF "$SB_VIX" "$SCRATCH/s1.out" && ok "message names vix path" || bad "message missing vix path: $(cat "$SCRATCH/s1.out")"
+
+specs=$(vix_models_specs)
+[[ $specs == "omniroute/auto/best-coding,omniroute/auto/chat,omniroute/auto/coding:cheap,omniroute/auto/noctx,omniroute/static-thrifty" ]] \
+  && ok "vix models = 5 combo (非 combo 除外・id 昇順)" || bad "vix specs: $specs"
+[[ $(vix_model_field "omniroute/auto/coding:cheap" '.context_window') == 400000 ]] \
+  && ok "coding:cheap ctx=400000" || bad "coding:cheap ctx"
+[[ $(vix_model_field "omniroute/auto/noctx" 'has("context_window")') == false ]] \
+  && ok "noctx: context_window キー無し" || bad "noctx has context_window"
+[[ $(vix_model_field "omniroute/static-thrifty" '.context_window') == 1000000 ]] \
+  && ok "static-thrifty ctx=1000000" || bad "static-thrifty ctx"
+
+if diff -q <(outside_models "$SCRATCH/providers.original.json") <(outside_models "$SB_VIX") >/dev/null; then
+  ok "providers.json: models 配列の外は不変"
+else
+  bad "providers.json: models の外が変わった"
+  diff <(outside_models "$SCRATCH/providers.original.json") <(outside_models "$SB_VIX") | head
+fi
+jq -e '.notes == "top-level extra key" and (.auth_logins | length == 0)
+       and ([.providers[] | select(.id == "other-provider")] | length == 1)
+       and ([.providers[] | select(.id == "omniroute")][0].inference.base_url == "http://127.0.0.1:20128/v1")' \
+  "$SB_VIX" >/dev/null && ok "notes / auth_logins / 他 provider / base_url 保存" || bad "providers.json の他キーが失われた"
+[[ $(stat -c '%a' "$SB_VIX") == 644 ]] && ok "permissions 0644 保持" || bad "perm=$(stat -c '%a' "$SB_VIX")"
+
+[[ $(jq '.combos | length' "$SB_OC") == 5 ]] && ok "opencode JSON 5 combo" || bad "opencode combo count"
+[[ $(grep -c '^id = ' "$SB_JCODE") == 5 ]] && ok "jcode block 5 id" || bad "jcode id count=$(grep -c '^id = ' "$SB_JCODE")"
+[[ $(grep -cxF '# >>> omniroute-combos (jcode models) >>>' "$SB_JCODE") == 1 ]] \
+  && ok "jcode marker 1 組" || bad "jcode marker"
+grep -q 'model = "omniroute/static-thrifty"' "$SB_JCODE" && ok "jcode 区間外の本文は残っている" || bad "jcode 区間外が消えた"
+[[ $(grep -c '^id = "auto/best-coding"' "$SB_JCODE") == 1 ]] \
+  && ok "jcode: 区間外二重定義は削除 (block 内だけに 1 件)" || bad "jcode 二重定義: $(grep -c '^id = "auto/best-coding"' "$SB_JCODE") 件"
+
+echo "=== S2: 再 apply は冪等 ==="
+hash_sb >"$SCRATCH/s2.before"
+out=$(run_gen); rc=$?
+[[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc"
+[[ $out == *"already up to date"* ]] && ok "already up to date" || bad "out: $out"
+hash_sb >"$SCRATCH/s2.after"
+diff -q "$SCRATCH/s2.before" "$SCRATCH/s2.after" >/dev/null && ok "全ファイル byte-identical" || bad "冪等でない"
+
+echo "=== S3: --check 直後は exit 0 ==="
+out=$(run_gen --check); rc=$?
+[[ $rc == 0 && -z $out ]] && ok "exit 0 / 無出力" || bad "rc=$rc out=$out"
+
+echo "=== S4: vix だけ stale (手で 2 件に戻した状態) ==="
+cp "$SCRATCH/providers.original.json" "$SB_VIX"
+hash_sb >"$SCRATCH/s4.before"
+grep -v "providers.json" "$SCRATCH/s4.before" >"$SCRATCH/s4.others" || true
+out=$(run_gen); rc=$?
+[[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc"
+[[ $out == *"only"* && $out == *"5 combos"* ]] && ok "message: vix only" || bad "out: $out"
+specs=$(vix_models_specs)
+[[ $specs == "omniroute/auto/best-coding,omniroute/auto/chat,omniroute/auto/coding:cheap,omniroute/auto/noctx,omniroute/static-thrifty" ]] \
+  && ok "vix が旧 snapshot 基準で復元 (5 件)" || bad "specs: $specs"
+hash_sb >"$SCRATCH/s4.after"
+grep -v "providers.json" "$SCRATCH/s4.after" >"$SCRATCH/s4.others.after" || true
+diff -q "$SCRATCH/s4.others" "$SCRATCH/s4.others.after" >/dev/null \
+  && ok "cache/dsh/opencode/jcode は不変" || bad "他クライアントまで書き換わった"
+if diff -q <(outside_models "$SCRATCH/providers.original.json") <(outside_models "$SB_VIX") >/dev/null; then
+  ok "providers.json: models の外は不変 (vix only 更新でも)"
+else
+  bad "vix only 更新で models の外が変わった"
+fi
+
+echo "=== S5: --check (vix 同期後) は exit 0 ==="
+run_gen --check; [[ $? == 0 ]] && ok "exit 0" || bad "exit != 0"
+
+echo "=== S6: --check は vix だけ stale で exit 2 ==="
+cp "$SCRATCH/providers.original.json" "$SB_VIX"
+run_gen --check 2>"$SCRATCH/s6.err"; rc=$?
+[[ $rc == 2 ]] && ok "exit 2" || bad "rc=$rc"
+grep -q "client lists are stale" "$SCRATCH/s6.err" && ok "stale メッセージ" || bad "stderr: $(cat "$SCRATCH/s6.err")"
+
+echo "=== S7: combo 追加で全クライアント更新 ==="
+jq '.data += [{"id": "auto/smart", "owned_by": "combo", "context_length": 1000000}]' "$MODELS" >"$MODELS.new" && mv "$MODELS.new" "$MODELS"
+out=$(run_gen); rc=$?
+[[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc"
+[[ $out == *"6 combos"* ]] && ok "6 combos" || bad "out: $out"
+specs=$(vix_models_specs)
+[[ $specs == *",omniroute/auto/smart"* ]] && ok "vix に auto/smart 追加" || bad "specs: $specs"
+[[ $(vix_model_field "omniroute/auto/smart" '.context_window') == 1000000 ]] && ok "auto/smart ctx" || bad "auto/smart ctx"
+[[ $(jq '.combos | length' "$SB_OC") == 6 ]] && ok "opencode 6 combo" || bad "opencode count"
+[[ $(grep -c '^id = ' "$SB_JCODE") == 6 ]] && ok "jcode 6 id" || bad "jcode count"
+
+echo "=== S8: context の揺れ (1000000 <-> 1048576) ==="
+hash_sb >"$SCRATCH/s8.before"
+jq '.data |= map(if .id == "static-thrifty" then .context_length = 1048576 else . end)' "$MODELS" >"$MODELS.new" && mv "$MODELS.new" "$MODELS"
+out=$(run_gen); rc=$?
+# 既存仕様: 揺れは JSON の hysteresis (band 内) で保持されるが、jcode の区間は
+# 新 $tmp からテキスト比較するため、値が flip した瞬間は全体更新になる。
+# vix はその時「他クライアントと同じ内容」に従う (= fresh 側)。
+[[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc"
+[[ $out == *"6 combos"* && $out != *"only"* ]] && ok "flip 時は全体更新 (既存 jcode 仕様に従う)" || bad "out: $out"
+[[ $(jq '.combos[] | select(.id == "static-thrifty") | .contextWindow' "$SB_OC") == 1048576 ]] \
+  && ok "opencode JSON も fresh 値 (1048576)" || bad "opencode JSON の値"
+[[ $(vix_model_field "omniroute/static-thrifty" '.context_window') == 1048576 ]] \
+  && ok "vix も fresh 値 (1048576) — 他クライアントと一致" || bad "vix static-thrifty ctx=$(vix_model_field 'omniroute/static-thrifty' '.context_window')"
+# 安定性: flip 後の同じ値での再実行では、何も (vix 含め) 書き換えない。
+hash_sb >"$SCRATCH/s8b.before"
+out=$(run_gen); rc=$?
+[[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc"
+[[ $out == *"already up to date"* ]] && ok "再実行は already up to date (vix も書き換えない)" || bad "out: $out"
+hash_sb >"$SCRATCH/s8b.after"
+diff -q "$SCRATCH/s8b.before" "$SCRATCH/s8b.after" >/dev/null && ok "全 5 ファイル不変 (churn なし)" || bad "揺れ後に毎回書き換わる"
+run_gen --check; [[ $? == 0 ]] && ok "--check も exit 0" || bad "--check exit != 0"
+
+echo "=== S9: providers.json 破損 + 変化なしなら全員維持・skip 注意 ==="
+head -c 20 "$SB_VIX" >"$SB_VIX.tmp" && mv "$SB_VIX.tmp" "$SB_VIX"
+hash_sb >"$SCRATCH/s9.before"
+out=$(run_gen 2>"$SCRATCH/s9.err"); rc=$?
+[[ $rc == 0 ]] && ok "exit 0 (死なない)" || bad "exit=$rc"
+grep -q "vix: .*not JSON with a providers array" "$SCRATCH/s9.err" && ok "skip 注意表示" || bad "stderr: $(cat "$SCRATCH/s9.err")"
+hash_sb >"$SCRATCH/s9.after"
+diff -q "$SCRATCH/s9.before" "$SCRATCH/s9.after" >/dev/null && ok "何も書いていない" || bad "書き換わった"
+
+echo "=== S10: providers.json 破損中でも combo 追加は他クライアントに反映 ==="
+jq '.data += [{"id": "auto/thrifty", "owned_by": "combo", "context_length": 1000000}]' "$MODELS" >"$MODELS.new" && mv "$MODELS.new" "$MODELS"
+out=$(run_gen 2>"$SCRATCH/s10.err"); rc=$?
+[[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc"
+[[ $out == *"7 combos"* ]] && ok "7 combos (opencode 等は更新)" || bad "out: $out"
+grep -q "vix: .*not JSON" "$SCRATCH/s10.err" && ok "vix は skip" || bad "vix stderr: $(cat "$SCRATCH/s10.err")"
+[[ $(stat -c '%s' "$SB_VIX") == 20 ]] && ok "破損 vix は untouched" || bad "vix が触られた"
+[[ $(jq '.combos | length' "$SB_OC") == 7 ]] && ok "opencode 7 combo" || bad "opencode count"
+[[ $(grep -c '^id = ' "$SB_JCODE") == 7 ]] && ok "jcode 7 id" || bad "jcode count"
+
+echo "=== S11: providers.json 復旧すると次の実行で vix だけ追いつく ==="
+cp "$SCRATCH/providers.original.json" "$SB_VIX"
+out=$(run_gen); rc=$?
+[[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc"
+[[ $out == *"only"* ]] && ok "vix only 更新" || bad "out: $out"
+specs=$(vix_models_specs)
+[[ $(jq '.providers[] | select(.id == "omniroute") | .models | length' "$SB_VIX") == 7 ]] \
+  && ok "vix 7 combo" || bad "specs: $specs"
+
+echo "=== S12: omniroute provider 未登録なら skip ==="
+jq 'del(.providers[] | select(.id == "omniroute"))' "$SB_VIX" >"$SB_VIX.tmp" && mv "$SB_VIX.tmp" "$SB_VIX"
+hash_sb >"$SCRATCH/s12.before"
+out=$(run_gen 2>"$SCRATCH/s12.err"); rc=$?
+[[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc"
+grep -q "vix: .*has no omniroute provider" "$SCRATCH/s12.err" && ok "未登録の注意" || bad "stderr: $(cat "$SCRATCH/s12.err")"
+hash_sb >"$SCRATCH/s12.after"
+diff -q "$SCRATCH/s12.before" "$SCRATCH/s12.after" >/dev/null && ok "何も書いていない" || bad "書き換わった"
+
+echo "=== S13: providers.json が symlink でもリンク先を書く ==="
+jq --argjson m '[
+      { "spec": "omniroute/auto/best-coding", "display_name": "best-coding", "context_window": 200000 },
+      { "spec": "omniroute/auto/chat", "display_name": "chat", "context_window": 200000 }
+    ]' \
+  '.providers |= map(if .id == "omniroute" then .models = $m else . end)' \
+  "$SCRATCH/providers.original.json" >"$SCRATCH/providers.linked.json"
+[[ -s $SCRATCH/providers.linked.json ]] && ok "fixture 準備 OK" || bad "fixture 作成失敗"
+rm "$SB_VIX"
+ln -s "$SCRATCH/providers.linked.json" "$SB_VIX"
+out=$(run_gen 2>"$SCRATCH/s13.err"); rc=$?
+[[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc: $(cat "$SCRATCH/s13.err")"
+[[ -L $SB_VIX ]] && ok "symlink は置き換わっていない" || bad "symlink が消えた"
+[[ $(readlink -f "$SB_VIX") == "$SCRATCH/providers.linked.json" ]] && ok "リンク先は不変" || bad "リンク先が変わった"
+[[ $(jq '.providers[] | select(.id == "omniroute") | .models | length' "$SCRATCH/providers.linked.json") == 7 ]] \
+  && ok "リンク先の models が 7 combo に更新" || bad "リンク先が更新されていない"
+if diff -q <(outside_models "$SCRATCH/providers.original.json") <(outside_models "$SCRATCH/providers.linked.json") >/dev/null; then
+  ok "リンク先: models の外は不変"
+else
+  bad "リンク先: models の外が変わった"
+fi
+
+echo "=== S14: 2.5 倍の context 変化は全員更新 (band 外) ==="
+rm "$SB_VIX"
+cp "$SCRATCH/providers.linked.json" "$SB_VIX"
+hash_sb >"$SCRATCH/s14.vixonly.before"  # vix は 8 combo で同期済みのはず
+jq '.data |= map(if .id == "auto/coding:cheap" then .context_length = 1000000 else . end)' "$MODELS" >"$MODELS.new" && mv "$MODELS.new" "$MODELS"
+out=$(run_gen); rc=$?
+[[ $rc == 0 ]] && ok "exit 0" || bad "exit=$rc"
+[[ $out == *"7 combos"* && $out != *"only"* ]] && ok "全体更新メッセージ" || bad "out: $out"
+[[ $(vix_model_field "omniroute/auto/coding:cheap" '.context_window') == 1000000 ]] \
+  && ok "vix coding:cheap ctx=1000000 (2.5x)" || bad "vix coding:cheap ctx=$(vix_model_field 'omniroute/auto/coding:cheap' '.context_window')"
+
+echo "=== S15: 未知オプションは exit 64 ==="
+run_gen --bogus >/dev/null 2>&1; [[ $? == 64 ]] && ok "exit 64" || bad "exit != 64"
+
+echo "=== S16: 実ファイルへの漏れはない ==="
+hash_real >"$SCRATCH/real.after"
+if diff -q "$SCRATCH/real.before" "$SCRATCH/real.after" >/dev/null; then
+  ok "実環境の 5 ファイルは不変"
+else
+  bad "実ファイルが変わった:"
+  diff "$SCRATCH/real.before" "$SCRATCH/real.after"
+fi
+# 生成物・テンポラリも sandbox 外に出ていないか
+ls "$HOME/.vix/providers.json.new" 2>/dev/null && bad "~/.vix/providers.json.new が残っている" || ok ".new の残留なし"
+
+echo
+if [[ $fail == 0 ]]; then
+  echo "ALL PASS"
+else
+  echo "FAILURES PRESENT"
+fi
+exit $fail

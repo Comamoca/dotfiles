@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # verify-omniroute-combos: exhaustive differential check of the hysteresis in
-# `meaningful_change()` (bin/scripts/omniroute-combos/omniroute-combos 116-135).
+# `meaningful_change()` (bin/scripts/omniroute-combos/omniroute-combos 187-220).
 #
 # Bash+jq has no verifier, so this exercises the REAL function and compares its
 # verdict against spec.jq (an independent statement of the intent) over a fully
