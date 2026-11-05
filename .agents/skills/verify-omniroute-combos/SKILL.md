@@ -488,3 +488,17 @@ Verified with `jq-1.8.2`, `GNU bash 5.3.20` and GNU awk on NixOS. The check need
 only `bash`, `jq`, `awk` and `mktemp`; it exits `2` and names the missing tool if
 any of them is absent. No network access, no `nix`, and no writes outside the
 temporary directory.
+
+## When to re-run what (2026-11-06 時点の完了状態)
+
+検証面は 2026-11-06 に飽和した (5 ラウンド: 一次ソース検証 / 全コンシューマ実
+読み取り / 並列ストーム S19 / e2e の mutant 証明 / 本 skill の variant 再測)。
+以降の再実行トリガー:
+
+- このスクリプトかコンシューマ (opencode plugin / dsh の !!js 式 / jcode ブロッ
+  ク / vix 側) に変更が入ったら `run-checks.sh` + `e2e.sh` を実行し、`--check`
+  が exit 0 に戻ることを確認する。
+- `meaningful_change()` を変えたら variant counts を含めて "Proving the check
+  can fail" を再測る (54 → 55 の数字の腐りを R5 で補足済み)。
+- upstream の combo 変化は timer が 30 分で収束させる。収束待ちは `--check`
+  (exit 0 = 同期完了) を実行するだけでよい。
