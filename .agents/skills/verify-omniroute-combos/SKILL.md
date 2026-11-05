@@ -429,8 +429,12 @@ bash $S/run-checks.sh --product /tmp/variant   # 34 mismatches, exit 1
 # Variant B: the id-set comparison removed (loses combo add/remove).
 cp bin/scripts/omniroute-combos/omniroute-combos /tmp/variant
 perl -0pi -e 's/\(\(\$prev \| keys\) != \(\$next \| map\(\.id\) \| sort\)\) or //' /tmp/variant
-bash $S/run-checks.sh --product /tmp/variant   # 54 mismatches, exit 1
+bash $S/run-checks.sh --product /tmp/variant   # 55 mismatches, exit 1
 #   ids: combo added   expected rewrite, product keep
+#   (re-measured 2026-11-06 at 516083b: 55. It was 54 when first recorded —
+#   these counts drift whenever meaningful_change() evolves, e.g. the
+#   $resized tracking added a case whose verdict now differs. Re-measure the
+#   variant counts at every sync-commit bump, not just run-checks.sh itself.)
 
 # e2e Variant C: revert the unique `.new.$$` intermediates (the 2026-11-06
 # concurrency fix). Proves S19 has teeth.
@@ -470,7 +474,10 @@ mismatches, which is the finding recorded above, not a gap in the check.
 
 The sync commit records the product revision this coverage was last confirmed
 against. Move it forward **only after** re-running `run-checks.sh` against the
-new revision and confirming the bounds above still describe the code. If
+new revision and confirming the bounds above still describe the code. Re-measure
+the mutation-variant counts in "Proving the check can fail" at the same time —
+they are point-in-time observations and drift when `meaningful_change()`
+evolves — caught 2026-11-06: variant B had rotted 54 -> 55. If
 `meaningful_change()` grew a new argument, a new field, or a new branch, the
 domain must grow with it before the commit is updated; if the function moved,
 `run-checks.sh` exits `2` with a message instead of silently checking nothing.
