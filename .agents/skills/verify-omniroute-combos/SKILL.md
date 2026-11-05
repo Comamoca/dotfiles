@@ -431,7 +431,26 @@ cp bin/scripts/omniroute-combos/omniroute-combos /tmp/variant
 perl -0pi -e 's/\(\(\$prev \| keys\) != \(\$next \| map\(\.id\) \| sort\)\) or //' /tmp/variant
 bash $S/run-checks.sh --product /tmp/variant   # 54 mismatches, exit 1
 #   ids: combo added   expected rewrite, product keep
+
+# e2e Variant C: revert the unique `.new.$$` intermediates (the 2026-11-06
+# concurrency fix). Proves S19 has teeth.
+cp bin/scripts/omniroute-combos/omniroute-combos /tmp/variant
+perl -0pi -e 's/\.new\.\$\$/.new/g' /tmp/variant
+bash $S/e2e.sh --product /tmp/variant          # FAILURES PRESENT at S19:
+#   storm 4/18 succeed, 14 unexpected failures, swap-error detector fires
+#   (measured 2026-11-06; the failure rate matches the 23/30 live measurement)
+
+# e2e Variant D: hardcode a wrong context_window that the product's own
+# self-verification cannot see (検算 2 compares against the same wrong list).
+# Proves e2e.sh asserts content independently of the product.
+cp bin/scripts/omniroute-combos/omniroute-combos /tmp/variant
+perl -0pi -e 's/\{context_window: \.contextWindow\}/{context_window: 42}/' /tmp/variant
+bash $S/e2e.sh --product /tmp/variant          # FAIL at S1 (coding:cheap ctx /
+#   static-thrifty ctx), exit 1 — deterministic
 ```
+
+`e2e.sh` accepts `--product PATH` exactly like `run-checks.sh`; variants C and
+D were both measured on 2026-11-06 and the real script passes both harnesses.
 
 Restore by deleting the scratch copy and running against the real script, which
 passes. Removing `select($p != null)` was also tried and produced **0**

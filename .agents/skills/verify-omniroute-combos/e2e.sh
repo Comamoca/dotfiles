@@ -14,13 +14,22 @@ set -uo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$here/../../.." && pwd)
+product="$repo_root/bin/scripts/omniroute-combos/omniroute-combos"
+while (($#)); do
+  case $1 in
+    --product) product=${2:?--product needs a path}; shift 2 ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "e2e.sh: unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+[[ -r $product ]] || { echo "e2e.sh: cannot read $product" >&2; exit 2; }
 
 SCRATCH="${JCODE_SCRATCH_DIR:-/tmp}/vix-combos-e2e"
 rm -rf "$SCRATCH"
 mkdir -p "$SCRATCH"
 V="$SCRATCH/sandbox"
 GEN="$SCRATCH/gen"
-cp "$repo_root/bin/scripts/omniroute-combos/omniroute-combos" "$GEN"
+cp "$product" "$GEN"
 
 fail=0
 ok()   { echo "PASS: $*"; }
