@@ -13,7 +13,12 @@
 # 参照:
 #   U-Boot の Rockchip 向け書き込み位置 (doc/board/rockchip/rockchip.rst)
 #   sd-image.nix の populateRootCommands / expand-root-partition
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 let
   cfg = config.orangepi5.image;
@@ -26,36 +31,38 @@ let
     compressImage = false;
   };
 
-  image = pkgs.runCommand "${cfg.baseName}.img" {
-    nativeBuildInputs = [
-      pkgs.buildPackages.coreutils
-      pkgs.buildPackages.util-linux
-      pkgs.buildPackages.e2fsprogs
-      pkgs.buildPackages.gnugrep
-      pkgs.buildPackages.diffutils
-      pkgs.buildPackages.gawk
-      pkgs.buildPackages.zstd
-    ];
-    meta.description = "Bootable GPT SD card image for the Orange Pi 5 (RK3588S)";
-  } ''
-    mkdir -p $out/sd-image $out/nix-support
-    cp ${rootfs} ./root-fs.img
-    chmod u+w ./root-fs.img
+  image =
+    pkgs.runCommand "${cfg.baseName}.img"
+      {
+        nativeBuildInputs = [
+          pkgs.buildPackages.coreutils
+          pkgs.buildPackages.util-linux
+          pkgs.buildPackages.e2fsprogs
+          pkgs.buildPackages.gnugrep
+          pkgs.buildPackages.diffutils
+          pkgs.buildPackages.gawk
+          pkgs.buildPackages.zstd
+        ];
+        meta.description = "Bootable GPT SD card image for the Orange Pi 5 (RK3588S)";
+      }
+      ''
+        mkdir -p $out/sd-image $out/nix-support
+        cp ${rootfs} ./root-fs.img
+        chmod u+w ./root-fs.img
 
-    ${pkgs.buildPackages.bash}/bin/bash ${../bin/scripts/orangepi5-sd-image} \
-      --rootfs ./root-fs.img \
-      --uboot ${cfg.ubootPackage} \
-      --out ./${cfg.baseName}.img \
-      --label ${cfg.rootVolumeLabel} \
-      ${lib.optionalString (cfg.rootPartitionUUID != null)
-        "--uuid ${cfg.rootPartitionUUID}"} \
-      --reserved-mib ${toString cfg.reservedMiB} \
-      --slack-mib ${toString cfg.slackMiB}
+        ${pkgs.buildPackages.bash}/bin/bash ${../bin/scripts/orangepi5-sd-image} \
+          --rootfs ./root-fs.img \
+          --uboot ${cfg.ubootPackage} \
+          --out ./${cfg.baseName}.img \
+          --label ${cfg.rootVolumeLabel} \
+          ${lib.optionalString (cfg.rootPartitionUUID != null) "--uuid ${cfg.rootPartitionUUID}"} \
+          --reserved-mib ${toString cfg.reservedMiB} \
+          --slack-mib ${toString cfg.slackMiB}
 
-    mv ./${cfg.baseName}.img $out/sd-image/${cfg.fileName}
-    zstd -T$NIX_BUILD_CORES --rm $out/sd-image/${cfg.fileName}
-    echo "file sd-image $out/sd-image/${cfg.fileName}.zst" >> $out/nix-support/hydra-build-products
-  '';
+        mv ./${cfg.baseName}.img $out/sd-image/${cfg.fileName}
+        zstd -T$NIX_BUILD_CORES --rm $out/sd-image/${cfg.fileName}
+        echo "file sd-image $out/sd-image/${cfg.fileName}.zst" >> $out/nix-support/hydra-build-products
+      '';
 
 in
 {
@@ -184,16 +191,35 @@ in
         Type = "oneshot";
         RemainAfterExit = true;
       };
-      # sfdisk -N は GPT でも末尾の空き領域まで伸ばす。パーティション番号は
-      # 1 固定 (このイメージはルート 1 本しか作らない)。
+      # パーティション番号は sysfs (/sys/class/block/<dev>/partition) から取る。
+      # lsblk の PARTN は udev データベースの ID_PART_ENTRY_NUMBER 由来なので、
+      # 本サービスが走る初回起動時 (sysinit.target より前で udevd 未起動) には
+      # 常に空になり、実際に 2026-03-18 の初回起動で sfdisk が
+      # 「パーティション番号の取得に失敗しました」で失敗していた。
+      # sysfs はカーネル属性なので udev 無しで読める。親デバイス名も
+      # lsblk の PKNAME に頼らずパス操作で切り出す (mmcblk0p1 → mmcblk0,
+      # nvme0n1p1 → nvme0n1, sda1 → sda)。パーティション番号が複数桁
+      # (sda12) の場合に備えて末尾の数字を全て剥がしてから p を外す。
       script = ''
         rootPart=$(${lib.getExe' pkgs.util-linux "findmnt"} -n -o SOURCE /)
-        bootDevice=$(${lib.getExe' pkgs.util-linux "lsblk"} -npo PKNAME "$rootPart")
-        # partition number は lsblk の PARTN から取る。以前は `MAJ:MIN` の
-        # minor 部を使っていたが、これは「minor == パーティション番号」という
-        # 偶然に依存していて (mmcblk0p1 で 1:1 になるだけ)、パーティションが
-        # 増えるとずれる。
-        partNum=$(${lib.getExe' pkgs.util-linux "lsblk"} -npo PARTN "$rootPart")
+        # SOURCE は /dev/disk/by-label/... で来ることがあるので実デバイスへ解決する。
+        rootPart=$(${lib.getExe' pkgs.coreutils "readlink"} -f "$rootPart")
+
+        partNum=$(cat "/sys/class/block/''${rootPart#/dev/}/partition" 2>/dev/null || true)
+        if [ -z "$partNum" ]; then
+          echo "cannot determine partition number for $rootPart (udev-less early boot); aborting" >&2
+          exit 1
+        fi
+
+        bootDevice=$rootPart
+        # 末尾の数字を全て剥がす (複数桁の PARTN: sda12 などに対応)。
+        while [ "''${bootDevice%[0-9]}" != "$bootDevice" ]; do
+          bootDevice=''${bootDevice%[0-9]}
+        done
+        # p 区切り (mmcblk0p1 / nvme0n1p1) なら親デバイスを -b で確認してから外す。
+        if [ "''${bootDevice%[0-9]p}" != "$bootDevice" ] && [ -b "''${bootDevice%p}" ]; then
+          bootDevice=''${bootDevice%p}
+        fi
 
         echo ",+," | ${lib.getExe' pkgs.util-linux "sfdisk"} -N"$partNum" --no-reread "$bootDevice"
         ${lib.getExe' pkgs.parted "partprobe"}
