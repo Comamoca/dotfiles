@@ -19,6 +19,12 @@
  * 持たないままだとステータスバーのコストが常に $0 になるため、
  * `omniroute-combo-cost.json` (メンバーの料金を重み付き平均した推定値) を
  * 参照して `cost` を付ける。無い combo は従来どおり cost 無しで載せる。
+ *
+ * さらに `REQUIRE_API_KEY=true` の OmniRoute は Authorization が無いと 401 を
+ * 返し、opencode 側ではセッションが即座に「interrupted」扱いで途切れる。
+ * config hook で `provider.omniroute.options.apiKey` に鍵を注入する
+ * (droid の apiKeyHelper と同じ立ち位置。鍵は静的ファイルに置かず、
+ * `/run/user/1000/omniroute.env` (sops-nix 管理の symlink) から毎回読む)。
  */
 import type { Plugin } from "@opencode-ai/plugin";
 import { readFileSync } from "node:fs";
@@ -165,6 +171,16 @@ export const OmnirouteCombosPlugin: Plugin = async ({ client }) => {
     config: async (config) => {
       const provider = config.provider?.[PROVIDER_ID];
       if (!provider) return;
+
+      // OmniRoute は鍵付きでしか API を受け付けない (REQUIRE_API_KEY=true)。
+      // 鍵が取れないときは静かに退き、既存の options を壊さない。
+      const comboApiKey = apiKey();
+      if (comboApiKey) {
+        provider.options = {
+          ...(provider.options ?? {}),
+          apiKey: comboApiKey,
+        };
+      }
 
       const combos = cached ?? (await fromApi());
       if (!combos || combos.length === 0) {
