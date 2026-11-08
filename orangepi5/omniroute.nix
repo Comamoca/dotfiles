@@ -68,8 +68,8 @@ in
       sopsFile = ../secrets/orangepi5/omniroute.yaml;
       owner = user;
       # キーをローテーションして deploy したときに再適用する。oneshot の
-      # サービスは sops-nix から restart できるよう system 単位で動かす。
-      restartUnits = [ "omniroute-ollama-cloud.service" ];
+      # サービスは sops-nix の try-restart (実行中のみ) では起動しないため、
+      # 下の path unit が secret の書き換えを監視する。
     };
   };
 
@@ -288,7 +288,6 @@ in
       "network-online.target"
     ];
     wants = [ "network-online.target" ];
-    wantedBy = [ "multi-user.target" ];
     path = with pkgs; [
       coreutils
       curl
@@ -372,6 +371,26 @@ in
       curl -fsS -m 120 "''${auth[@]}" -X POST \
         "$base/api/providers/$connectionId/sync-models?mode=import" > /dev/null || true
     '';
+  };
+
+  # 起動直後は OmniRoute の起動 (image pull / DB migration) を待つ必要がある
+  # ため、boot をブロックせずタイマーで遅らせて実行する。失敗しても 6 時間
+  # ごとに再試行する。
+  systemd.timers.omniroute-ollama-cloud = {
+    description = "Periodic OmniRoute Ollama Cloud provider sync";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "2min";
+      OnUnitActiveSec = "6h";
+    };
+  };
+
+  # sops-nix が secret を書き換えた瞬間にサービスを起動する。timer の
+  # 次回実行 (最大 6 時間後) を待たず、キーをローテーションして deploy
+  # した時点で反映される。
+  systemd.paths.omniroute-ollama-cloud = {
+    wantedBy = [ "paths.target" ];
+    pathConfig.PathChanged = config.sops.secrets."OLLAMA_CLOUD_API_KEY".path;
   };
 
   # ------------------------------------------------------------------ network

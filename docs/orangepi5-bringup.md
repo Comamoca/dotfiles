@@ -411,11 +411,13 @@ curl -sS -X POST http://127.0.0.1:20128/api/providers \
    (`https://ollama.com/settings/keys` で発行) を更新する。
 2. `deploy .#orangepi5` を実行する。
 
-`omniroute-ollama-cloud.service` が起動時と deploy 時に管理 API 経由で
+`omniroute-ollama-cloud.timer` が起動 2 分後と 6 時間ごとに
+`omniroute-ollama-cloud.service` を実行する。サービスは管理 API 経由で
 provider を作成 (既にあれば PATCH) し、`isActive` を有効化してモデル一覧を
-同期する。sops-nix の `restartUnits` により、キーを変えた deploy でも
-サービスが再実行される。平文のキーはコンテナの環境変数には渡さず、
-OmniRoute の SQLite に暗号化されて保存される。
+同期する。キーを変えた deploy では `omniroute-ollama-cloud.path` が
+`/run/secrets/OLLAMA_CLOUD_API_KEY` の書き換えを検知してサービスを即時起動
+する。平文のキーはコンテナの環境変数には渡さず、OmniRoute の SQLite に
+暗号化されて保存される。
 
 ```bash
 key=$(sudo cat /run/secrets/rendered/omniroute-env | grep '^OMNIROUTE_API_KEY=' | cut -d= -f2)
