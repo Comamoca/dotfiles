@@ -1,0 +1,51 @@
+# !!! 未使用・適用しないこと (2026-11-04) !!!
+# この仮説は否定された。理由:
+#   - 実際の reset 線は gpio3 RK_PB2 (pin 10)。このパッチは RK_PA2 (pin 2)。
+#   - Rockchip pinctrl は PIN_CONFIG_DRIVE_OPEN_DRAIN を実装していない。
+#   - このパッチはビルドに配線されていない。
+# 詳細は docs/orangepi5-bringup.md の「2026-11-04 追記」を参照。
+#
+# Orange Pi 5 (RK3588S) の PHY リセット線を open-drain にする。
+#
+# gmac1 の `reset-gpios = <&gpio3 RK_PA2 GPIO_ACTIVE_LOW>` は mainline DTS で
+# pinctrl を持たず、RK3588 の GPIO 既定 (push-pull) のまま駆動される。
+# 基板上の PHY リセット線は open-drain + プルアップで組まれているので、
+# push-pull の High 出力はドライバ衝突を起こし、PHY がリセットから抜けない
+# 可能性がある (その場合 MDIO に PHY が現れず carrier が 0 のまま)。
+# ここではリセット線を open-drain に固定し、deassert を「High-Z + 外部
+# プルアップ」に任せる。
+#
+# 対象 DTS: arch/arm64/boot/dts/rockchip/rk3588s-orangepi-5.dts
+#
+# 注意: このパッチは仮説の検証用。`orangepi5.phyResetOpenDrain = true` を
+# 指定したときだけ当たる。指定しなければ mainline そのまま。
+#
+# 副作用: RK_PA2 の他の用途を潰すため、gmac1-pins を pinctrl に足す形に
+# していない (PHY reset GPIO は同じピンを GPIO 機能のまま使う)。
+
+--- a/arch/arm64/boot/dts/rockchip/rk3588s-orangepi-5.dts
++++ b/arch/arm64/boot/dts/rockchip/rk3588s-orangepi-5.dts
+@@ -1,3 +1,8 @@
++/*
++ * Orange Pi 5: PHY reset を open-drain にする (orangepi5 パッチ)。
++ * gpio3 RK_PA2 は PHY リセット線。push-pull だとリセットが解けない
++ * ことがあるため、pinctrl で open-drain を明示する。
++ */
+ // SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+ /*
+  * Copyright (c) 2022 Rockchip Electronics Co., Ltd.
+@@ -xxx,7 +xxx,7 @@
+ };
+ 
+ &gmac1 {
++	pinctrl-0 = <&gmac1_miim &gmac1_tx_bus2 &gmac1_rx_bus2 &gmac1_rgmii_clk &gmac1_rgmii_bus &eth_phy1_reset>;
+ 	status = "okay";
+ };
++
++&pinctrl {
++	eth-phy1-reset-pins {
++		eth_phy1_reset: eth-phy1-reset {
++			rockchip,pins = <3 RK_PA2 RK_FUNC_GPIO &pcfg_pull_none_drv_level_0>;
++		};
++	};
++};

@@ -40,6 +40,11 @@ let
     };
     ipv6.method = "auto";
   };
+
+  # Tailscale の auth key はユーザーが管理画面で発行する必要がある。
+  # secrets/orangepi5/tailscale.yaml がまだ無い間は自動ログインを有効化せず、
+  # ファイルを置いて deploy したときだけ authKeyFile を設定する。
+  haveTailscaleAuthKey = builtins.pathExists ../secrets/orangepi5/tailscale.yaml;
 in
 {
   nixpkgs.hostPlatform = "aarch64-linux";
@@ -51,6 +56,10 @@ in
     # nixpkgs の sd-image.nix は MBR 固定で RK3588 の u-boot.itb が入らないため
     # 使わない。詳細は orangepi5/image.nix。
     ./image.nix
+    # CLIProxyAPI (port 10443, OpenCode Go plugin 付き)。
+    ./cliproxyapi.nix
+    # OmniRoute (rootless docker, port 20128)。
+    ./omniroute.nix
   ];
 
   # RK3588S は mainline Linux で動く。ベンダーカーネル (6.1) ではなく
@@ -142,6 +151,81 @@ in
   services.tailscale = {
     enable = true;
     extraUpFlags = [ "--ssh" ];
+  };
+  services.tailscale.authKeyFile =
+    lib.mkIf haveTailscaleAuthKey
+      config.sops.secrets."orangepi5-tailscale-auth-key".path;
+  # 未ログイン (NeedsLogin) のときだけ tailscaled-autoconnect が
+  # この auth key で `tailscale up` する。ログイン済みなら何もしない。
+  # 鍵は secrets/orangepi5/tailscale.yaml (sops) の TAILSCALE_AUTH_KEY。
+
+  # orangepi5.comamoca.dev 用の Cloudflare Tunnel (tunnel id
+  # 35d0c747-ab88-4fd4-8377-dedb92710faf)。ingress (Public Hostname →
+  # ssh://127.0.0.1:22) は Cloudflare 側 (config-src cloudflare) で管理するので、
+  # このホストにはトークンだけ渡す。`--token-file` で読むためトークンが ps に
+  # 露出しない。
+  #
+  # トンネルがまだ Cloudflare 側で接続されていないときは cloudflared が
+  # Restart を繰り返す (home.nix の cloudflared-* と同じ挙動)。
+  #
+  # トークンは sops で復号する。復号鍵はこのマシンの SSH ホスト鍵
+  # (/etc/ssh/ssh_host_ed25519_key) を ssh-to-age で age に変換したもの
+  # (.sops.yaml の &orangepi5)。raspi/configuration.nix と同じ方式。
+  sops = {
+    defaultSopsFile = ../secrets/orangepi5/cloudflared.yaml;
+    age.sshKeyPaths = [ "/etc/ssh/ssh_host_ed25519_key" ];
+    secrets."orangepi5-cloudflared-token" = { };
+  };
+  sops.secrets."orangepi5-tailscale-auth-key" = lib.mkIf haveTailscaleAuthKey {
+    sopsFile = ../secrets/orangepi5/tailscale.yaml;
+    key = "TAILSCALE_AUTH_KEY";
+  };
+
+  # CLIProxyAPI 向け secret。トークン類は systemd の EnvironmentFile
+  # (air-gap な store path ではなく sops テンプレートが生成する /run 配下の
+  # ファイル) に落ちるので、Nix store に平文が現れない。
+  # - CLIPROXY_MANAGEMENT_KEY: management API / 管理画面ログイン用
+  # - CLIPROXY_API_KEY: クライアントが proxy API に提示するキー
+  # - OPENCODE_GO_API_KEY: プラグイン設定内 ${OPENCODE_GO_API_KEY} の展開元
+  sops.secrets."cliproxyapi-management-key" = {
+    sopsFile = ../secrets/orangepi5/cliproxyapi.yaml;
+    restartUnits = [ "cliproxyapi.service" ];
+  };
+  sops.secrets."cliproxyapi-api-key" = {
+    sopsFile = ../secrets/orangepi5/cliproxyapi.yaml;
+    restartUnits = [ "cliproxyapi.service" ];
+  };
+  sops.secrets."opencode-go-api-key" = {
+    sopsFile = ../secrets/orangepi5/cliproxyapi.yaml;
+    restartUnits = [ "cliproxyapi.service" ];
+  };
+
+  sops.templates."cliproxyapi-env" = {
+    # EnvironmentFile の中身には EnvironmentFile は読み込み時にしか反映されない
+    # ため、値が更新されたら cliproxyapi を restart する必要がある。
+    restartUnits = [ "cliproxyapi.service" ];
+    content = ''
+      CLIPROXY_MANAGEMENT_KEY=${config.sops.placeholder."cliproxyapi-management-key"}
+      CLIPROXY_API_KEY=${config.sops.placeholder."cliproxyapi-api-key"}
+      OPENCODE_GO_API_KEY=${config.sops.placeholder."opencode-go-api-key"}
+    '';
+  };
+
+  systemd.services.cloudflared-tunnel = {
+    description = "Cloudflare Tunnel for orangepi5.comamoca.dev";
+    after = [
+      "network-online.target"
+      "sops-nix.service"
+    ];
+    wants = [ "network-online.target" ];
+    wantedBy = [ "multi-user.target" ];
+
+    serviceConfig = {
+      Type = "simple";
+      ExecStart = "${pkgs.cloudflared}/bin/cloudflared tunnel --no-autoupdate run --token-file ${config.sops.secrets.orangepi5-cloudflared-token.path}";
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
   };
 
   users.users.coma = {

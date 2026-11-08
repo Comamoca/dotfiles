@@ -1,0 +1,50 @@
+# !!! 未使用・適用しないこと (2026-11-04) !!!
+# この overlay は仮説 (open-drain) の検証用で、実際には否定された。
+# 実際の reset 線は gpio3 RK_PB2 (pin 10) であり、この overlay は
+# RK_PA2 (pin 2) を指している。Rockchip pinctrl は open-drain 非対応。
+# ビルドにも配線されていない。詳細は docs/orangepi5-bringup.md を参照。
+#
+# Orange Pi 5 (RK3588S) の PHY リセット線の電気特性を上書きする overlay。
+#
+# 背景:
+#   gmac1 の `reset-gpios = <&gpio3 RK_PA2 GPIO_ACTIVE_LOW>` は mainline DTS で
+#   pinctrl を持たず、RK3588 の GPIO 既定 (push-pull) のまま駆動される。
+#   基板上の PHY リセット線が open-drain + プルアップなら、push-pull の High は
+#   ドライバ衝突を起こし PHY がリセットから抜けないことがある。その場合 MDIO に
+#   PHY が現れず carrier は 0 のまま。
+#
+#   カーネルツリーをパッチせずに試すための最小構成。pinctrl の
+#   pinconf (bias-pull-up と drive-open-drain) を足すだけで、ピンの機能は
+#   GPIO のまま変えない。したがって既存の gpio-hog / reset-gpios の動作は
+#   そのまま残る。
+#
+# 書き方:
+#   `dtc` にかけるのはこの .dts ではなく、生成された .dtbo の方。
+#   `make` で起動時に `fdt apply` するよう extlinux.conf に追記している。
+#
+#   &{/pinctrl} を上書きするので、DTS 側にラベルが無くても当たる。
+#   ただし pinctrl ノード自体のパスは DTB で
+#   `/pinctrl@fd5b0000` ではなく `/pinctrl` なので、パス指定で書く。
+
+/dts-v1/;
+/plugin/;
+
+/ {
+    compatible = "rockchip,rk3588s-orangepi-5", "rockchip,rk3588";
+
+    fragment@0 {
+        target-path = "/pinctrl";
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        __overlay__ {
+            eth-phy-reset-pins {
+                phandle = <0xffff0001>;
+
+                eth-phy-reset {
+                    rockchip,pins = <3 0 0 &eth_phy_reset_cfg>;
+                };
+            };
+        };
+    };
+};

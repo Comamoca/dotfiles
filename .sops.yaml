@@ -4,6 +4,9 @@ keys:
   # raspiのage鍵 (raspi の SSH ホスト鍵から ssh-to-age で導出。
   # 鍵本体はリポジトリに置かず ~/.config/raspi/ に保管し、書き込み後のカードへ注入する)
   - &raspi age1uudq9v79zgr8ruh5aj7a8v9mlw5yeae9gr55guynapznmtckhuhsh5llna
+  # orangepi5のage鍵 (orangepi5 の SSH ホスト鍵 /etc/ssh/ssh_host_ed25519_key から
+  # ssh-to-age で導出。sops.age.sshKeyPaths で実機が直接復号できる)
+  - &orangepi5 age1wc8dw6a99qv2vc3yw8ltcpneqshn2td3ht6edlf0jczl5cstkdgq7ctu26
 
 creation_rules:
   - path_regex: secrets/raspi/.*\.yaml$
@@ -11,6 +14,11 @@ creation_rules:
       - age:
           - *main
           - *raspi
+  - path_regex: secrets/orangepi5/.*\.yaml$
+    key_groups:
+      - age:
+          - *main
+          - *orangepi5
   - path_regex: secrets/.*\.(yaml|env)$
     key_groups:
       - age:

@@ -267,7 +267,170 @@ DHCP 依存を避けるため、有線 LAN に `192.168.10.250/24` を固定で�
 - `nixos-rebuild build --flake .#orangepi5` と
   `nix build .#nixosConfigurations.orangepi5.config.system.build.sdImage`
   は成功。
-- 実機への焼き直し・再起動後の SSH / インターネット確認は未実施。
+
+#### 実機での検証結果 (2026-11-05)
+
+SD イメージを焼き直して起動し、ホスト PC (Wi-Fi の `192.168.10.7`)
+から確認した。
+
+- 有線 IF は **`eth0`** (altname `end0` / `enxee5c7ec099e6`)。
+  `192.168.10.250/24` が付いた (`noprefixroute`、固定 IP)。`orangepi5-lan-eth1`
+  は使われていない。
+- ホストから `ping 192.168.10.250` が通り、`ssh coma@192.168.10.250` で入れた
+  (`hostname` は `orangepi5`)。
+- Pi から `ping 1.1.1.1` が通り、`getent hosts github.com` も引ける。
+  インターネット到達を確認した。
+- 起動直後は ARP だけ解決して ping / SSH が無応答だった。しばらく後に通った。
+  起動途中で sshd が未起動だったためと推測しているが、確認していない。
+- ping の TTL が 244〜246 と不自然だった。原因は未調査。
+- Aterm の管理画面はクライアント証明書が必要で開けなかった。Aterm 側の設定は
+  変更していない。DHCP 配布範囲と `.250` の重複は引き続き未確認。
+
+## CLIProxyAPI の導入 (2026-11-06 追記)
+
+OpenCode Go プランのモデル (`opencode-go/*`) を OpenAI / Anthropic 互換 API
+として 公開する CLIProxyAPI (v8.0.57) を systemd service として常駐させた。
+
+| 項目           | 値                                                                |
+| -------------- | ----------------------------------------------------------------- |
+| ポート         | `10443` (普段の web 開発と衝突しない番号)                         |
+| 待ち受け       | 全 interface (`server.host: ""`)。Tailscale 100.x と LAN の両方可 |
+| Management API | 有効 (`allow-remote: true`)。パネルは GitHub 取得に任せる         |
+| プラグイン     | `opencode-go-cliproxyapi` v0.2.2 (native `.so`)                   |
+| 設定ファイル   | `/var/lib/cliproxyapi/config.yaml` (StateDirectory)               |
+| 対応モジュール | `orangepi5/cliproxyapi.nix` / `pkgs/cliproxyapi/`                 |
+| Secret 管理    | `secrets/orangepi5/cliproxyapi.yaml` (sops, age key 2 本)         |
+
+### モジュール構成
+
+- **`pkgs/cliproxyapi/default.nix`**: 本体。nixpkgs に無いため上流 release の
+  `linux_aarch64.tar.gz` (CGO 有効 = plugin 対応ビルド) を `fetchurl` で pin
+  し、 `autoPatchelfHook` で interpreter を Nix glibc に付け替える。
+  `_no-plugin` のアセットを使うと plugin がロードできないので注意。
+- **`pkgs/cliproxyapi/plugin.nix`**: プラグイン。release の `linux_arm64.zip`
+  (中身は `opencode-go-cliproxyapi.so`) を pin。 ELF 依存は NixOS の glibc
+  (`libc.so.6` と `ld-linux-aarch64.so.1`) のみ。
+- **`orangepi5/cliproxyapi.nix`**: systemd unit
+  (`StaticDirectory +
+  ExecStartPre`) と seed script。
+
+### config.yaml は「1 回だけ」シードする
+
+Management Center (Web UI) が `config.yaml` を書き戻してホットリロードするので、
+Nix から毎回レンダリングするとユーザーの手編集が消える。そこで `ExecStartPre` の
+seed script は **config.yaml が存在しないときだけ**
+テンプレートから書き出し、すでにあれば何もしない。
+
+secret (`CLIPROXY_MANAGEMENT_KEY` / `CLIPROXY_API_KEY`) は sops templates が
+`/run/secrets/rendered/cliproxyapi-env` に `KEY=value` 形式で落とし、それを
+systemd の `EnvironmentFile=` で読み込む。テンプレート内の値は
+`<SOPS:...:PLACEHOLDER>` で Nix store に保存され、activation 時に
+`sops-install-secrets` が実値へ差し替えるため、秘密が store には出ない。
+
+プラグイン設定内の `${OPENCODE_GO_API_KEY}` は CLIProxyAPI 自身が
+実行時展開する。Nix の writeText 内では `''$` で 1 文字の `$` にエスケープ
+する必要がある (`$$` のままだとリテラルの `$$` が YAML に残る)。
+
+### 動作確認
+
+```bash
+# Tailscale / LAN 共通
+curl -H "Authorization: Bearer <API_KEY>" http://orangepi5.<tailnet>:10443/v1/models
+# opencode-go/* モデルが返れば plugin が認識されている
+
+# プラグインの登録状態 (management key が必要)
+curl -H "Authorization: Bearer <MGMT_KEY>" http://orangepi5.<tailnet>:10443/v0/management/plugins
+# "opencode-go-cliproxyapi": registered: true, effective_enabled: true が期待値
+```
+
+Systemd 側で確認するときは `journalctl -u cliproxyapi -f`。起動時に
+`cliproxyapi: seeded /var/lib/cliproxyapi/config.yaml` が出れば初回シード成功。
+
+### 版数アップデート
+
+`pkgs/cliproxyapi/{default,plugin}.nix` 内の `version` と `sha256` (↓ の nix
+hash で採取) を書き換える。
+
+```bash
+nix hash file --type sha256 --base64 CLIProxyAPI_<ver>_linux_aarch64.tar.gz
+nix hash file --type sha256 --base64 opencode-go-cliproxyapi_<ver>_linux_arm64.zip
+```
+
+## OmniRoute の導入 (2026-11-07 追記)
+
+OmniRoute (AI gateway, v3.8.52) を rootless Docker + systemd user service で
+常駐させた。`raspi/omniroute.nix` (Pi 3, 928MiB RAM) を Orange Pi 5 向けに
+移植したもので、raspi が長期オフラインの間の代替として Orange Pi 5 上に 置いた
+(`raspi/omniroute.nix` は残したまま)。
+
+| 項目           | 値                                                                 |
+| -------------- | ------------------------------------------------------------------ |
+| ポート         | `20128` (dashboard + `/v1`) / `20129` (server API, localhost 専用) |
+| 待ち受け       | 全 interface。firewall は tailscale0 / eth0 / eth1 の 3 つを許可   |
+| Docker         | rootless (`virtualisation.docker.rootless`)                        |
+| 対応モジュール | `orangepi5/omniroute.nix`                                          |
+| Secret 管理    | `secrets/orangepi5/omniroute.yaml` (sops, age key 2 本)            |
+
+### raspi 版との差分
+
+- 8GB RAM があるため `NODE_OPTIONS` のヒープ絞りと `zramSwap` はしない。
+  コンテナ側 `mem_limit` は `1536m` に緩めた。
+- LAN からも使うため firewall に `eth0` / `eth1` を追加した (raspi 版は
+  tailscale0 のみ)。
+- 初回 deploy は deploy-rs が `activate-rs wait` の完了待ちで `exit status 255`
+  を出してロールバック表示が出たが、実際は activation が 先に完了していて user
+  service が生き続けていた。 その後の re-deploy で正常に保守された (オラクル:
+  magic rollback が後から走っても user service は container が生きていている
+  限り is-active active のまま)。
+
+### プロバイダ credential
+
+OmniRoute は手動で プロバイダ credential
+を登録する。`sops -d
+secrets/orangepi5/cliproxyapi.yaml` の
+`opencode-go-api-key` (OpenCode Go, `oc_sk_...`) を管理キーで `/api/providers`
+に POST して登録した。
+
+```bash
+key=$(sudo cat /run/secrets/rendered/omniroute-env | grep '^OMNIROUTE_API_KEY=' | cut -d= -f2)
+oc_key=$(sudo cat /run/secrets/rendered/cliproxyapi-env | grep '^OPENCODE_GO_API_KEY=' | cut -d= -f2)
+curl -sS -X POST http://127.0.0.1:20128/api/providers \
+  -H "Authorization: Bearer $key" -H "Content-Type: application/json" \
+  -d "{\"provider\":\"opencode-go\",\"authType\":\"apikey\",\"name\":\"main\",\"priority\":1,\"isActive\":true,\"apiKey\":\"$oc_key\"}"
+```
+
+登録直後 (20 秒程度) で `/v1/models` に `opencode-go/*` モデルが現れ、
+`/v1/chat/completions` が応答するようになる。credential 登録までは `auto/*`
+などの combo が 502 (`All models failed`) を返す。
+
+### Ollama Cloud (sops 管理)
+
+`ollama-cloud` は手動登録ではなく sops を正本にしている。
+
+1. `secrets/orangepi5/omniroute.yaml` の `OLLAMA_CLOUD_API_KEY`
+   (`https://ollama.com/settings/keys` で発行) を更新する。
+2. `deploy .#orangepi5` を実行する。
+
+`omniroute-ollama-cloud.service` が起動時と deploy 時に管理 API 経由で
+provider を作成 (既にあれば PATCH) し、`isActive` を有効化してモデル一覧を
+同期する。sops-nix の `restartUnits` により、キーを変えた deploy でも
+サービスが再実行される。平文のキーはコンテナの環境変数には渡さず、
+OmniRoute の SQLite に暗号化されて保存される。
+
+```bash
+key=$(sudo cat /run/secrets/rendered/omniroute-env | grep '^OMNIROUTE_API_KEY=' | cut -d= -f2)
+curl -sS -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+  -d '{"model":"ollama-cloud/deepseek-v4.1-flash","messages":[{"role":"user","content":"ping"}],"max_tokens":4}' \
+  http://127.0.0.1:20128/v1/chat/completions
+```
+
+### 動作確認 (2026-11-07, 全経路)
+
+- localhost / Tailscale 100.90.33.15 / LAN 192.168.10.250 の 3 経路すべてで
+  `/v1/models` が 200、`opencode-go/glm-5.3-flash` による `/v1/chat/completions`
+  が 200 と冒頭の "PONG" を返す。
+- `omniroute-pricing.timer` も有効で、daily に LiteLLM 同期 +
+  pricing-backfill.json の適用が走る。
 
 ## 次にやること
 
