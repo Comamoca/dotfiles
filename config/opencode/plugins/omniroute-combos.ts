@@ -193,7 +193,32 @@ export const OmnirouteCombosPlugin: Plugin = async ({ client }) => {
       const added: string[] = [];
       let withCost = 0;
       for (const combo of combos) {
-        if (models[combo.id]) continue;
+        // opencode.json に手書きで定義済みの id (static-* など) は上書きしない。
+        // ただし limit がスナップショットと食い違う場合はユーザーに見える形で
+        // 報告する (手書き値「だけ」が live から腐ると他クライアント vs
+        // opencode で context window の表示が分かれる。
+        // 2026-11-10: static-thrifty の limit が 65536/32768 のまま残り、
+        // 実値 (1000000/131072) と大きく乖離していた実績あり)。
+        if (models[combo.id]) {
+          const existing = models[combo.id] as
+            | { limit?: { context?: number; output?: number } }
+            | undefined;
+          const oldCtx = existing?.limit?.context;
+          const oldOut = existing?.limit?.output;
+          const newCtx = combo.contextWindow ?? undefined;
+          const newOut = combo.maxTokens ?? undefined;
+          if (
+            (newCtx && oldCtx && oldCtx !== newCtx) ||
+            (newOut && oldOut && oldOut !== newOut)
+          ) {
+            await log(
+              `stale limit for ${combo.id}: config={context:${oldCtx},output:${oldOut}} ` +
+                `!= snapshot={context:${newCtx},output:${newOut}}; ` +
+                `fix ${comboFile()} by hand`,
+            );
+          }
+          continue;
+        }
         const limit: Record<string, number> = {};
         if (combo.contextWindow) limit.context = combo.contextWindow;
         if (combo.maxTokens) limit.output = combo.maxTokens;
