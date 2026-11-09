@@ -307,6 +307,7 @@ rec {
   imports = [
     ./forgejo.nix
     ./maestro.nix
+    ./weave-os.nix
     ./omniroute.nix
     ./omnigent.nix
     ./orca.nix
@@ -422,6 +423,11 @@ rec {
         path = "${home.homeDirectory}/.config/cloudflared/omnigent-token";
         format = "yaml";
         mode = "0600";
+      };
+      "weave-os" = {
+        sopsFile = ./secrets/weave-os.env;
+        path = "/run/user/1000/weave-os.env";
+        format = "dotenv";
       };
     };
   };
@@ -1580,20 +1586,20 @@ rec {
     Install.WantedBy = [ "default.target" ];
   };
 
-  # OpenCode Server 常駐プロセス (127.0.0.1:4096 のみで待ち受け)。
+  # OpenCode Server 常駐プロセス (127.0.0.1:14096 のみで待ち受け)。
   # 外部アクセスは必ず Cloudflare Tunnel (cloudflared-opencode.service) 経由。
   # X-SwitchMethod = "keep-old": セッション/作業状態を保持するため
   # home-manager switch 時は再起動しない (変更適用は手動再起動時)。
   systemd.user.services.opencode-server = {
     Unit = {
-      Description = "OpenCode Server (127.0.0.1:4096)";
+      Description = "OpenCode Server (127.0.0.1:14096)";
       After = [ "network-online.target" ];
       Wants = [ "network-online.target" ];
       X-SwitchMethod = "keep-old";
     };
     Service = {
       Type = "simple";
-      ExecStart = "${pkgs.llm-agents.opencode}/bin/opencode serve --hostname 127.0.0.1 --port 4096";
+      ExecStart = "${pkgs.llm-agents.opencode}/bin/opencode serve --hostname 127.0.0.1 --port 14096";
       # ghq 管理下のリポジトリ (~/.ghq) をサーバーのデフォルト作業ディレクトリにする。
       # クライアント側は oc / opencode 関数 (config/fish/functions/) が
       # --dir "$PWD" を渡すため、これは主に --dir 指定なしで attach した際の

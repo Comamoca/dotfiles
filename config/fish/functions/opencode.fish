@@ -1,7 +1,7 @@
 function opencode --description 'OpenCode TUI — systemd 常駐の OpenCode Server へ自動アタッチするラッパー'
     # ====================================================================
     # `opencode` 起動時に systemd user サービス (opencode-server.service) で
-    # 常駐している OpenCode Server (127.0.0.1:4096) へ TUI をアタッチする。
+    # 常駐している OpenCode Server (127.0.0.1:14096) へ TUI をアタッチする。
     # (従来 oc.fish だけが持っていた挙動を `opencode` 本体にも拡張した)
     #
     #  - サブコマンド (serve / run / models / ...) はそのまま素通しする
@@ -15,7 +15,7 @@ function opencode --description 'OpenCode TUI — systemd 常駐の OpenCode Ser
     # 相対パスを渡すと意図しないプロジェクトに繋がってしまう)。
     # ====================================================================
 
-    set -l url http://127.0.0.1:4096
+    set -l url http://127.0.0.1:14096
 
     # サブコマンド (本物の opencode へ素通し)
     set -l subcommands completion acp mcp attach run debug providers auth \
