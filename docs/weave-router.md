@@ -1,14 +1,18 @@
 # weave-os router
 
-ローカルで動く LLM モデルルーター。クライアント (Claude Code / pi など) は
-`http://127.0.0.1:18080` を指し、ルーターがリクエストごとに実行モデルを決めて
-上流へ転送する。
+ローカルで動く LLM モデルルーター。クライアントは `http://127.0.0.1:18080` を
+指し、ルーターがリクエストごとに実行モデルを決めて上流へ転送する。
 
 - 上流: [weave-os/router](https://github.com/weave-os/router) (flake 入力
   `weave-router`、タグ `router-v0.2.28` にピン留め)
 - 常駐: `weave-os.nix` が定義する systemd ユーザーユニット `weave-os.service`
   (docker compose: postgres + pubsub エミュレータ + server)
-- 上流プロバイダ: OpenCode Go (`secrets/weave-os.env` の `OPENROUTER_*`)
+- 上流プロバイダ: OmniRoute (`secrets/weave-os.env` の `OPENROUTER_*`)
+- 上流 URL: **`http://omniroute:20128/v1`**。ルーターは docker コンテナで動く
+  ため、`127.0.0.1:20128` はコンテナ自身の loopback を指してしまい届かない。
+  compose の `server` だけが外部ネットワーク `omniroute` に参加する
+  (`omniroute.nix` が `external: true` / `name = "omniroute"` で宣言)。
+  postgres と pubsub は `default` のまま。
 
 ## 起動 / 確認
 
@@ -48,36 +52,100 @@ curl -s http://127.0.0.1:18080/readyz    # {"status":"ok"}
 curl -s -H 'Authorization: Bearer rk_...' http://127.0.0.1:18080/validate
 ```
 
-## 上流キー (OpenCode Go) の期限切れとローテーション
+### `invalid_key` で全クライアントが 401 になったとき
+
+`/validate` が `{"error":"invalid_key"}` を返すなら、その `rk_...` は DB に
+無い (= 失効・別キーへの差し替え)。上流キー切れ (`api_key_expired`) とは
+別物で、この場合は `/validate` 自体が 401 になる。
+
+DB は平文を保持せずハッシュだけを持つ。`router.model_router_api_keys` を
+見ても `key_prefix` / `key_suffix` しか分からないので、**表示し損ねた
+キーは復元できない**。ダッシュボード (`/ui`) の rotate は旧キーを
+`deleted_at` で論理削除して新しい平文を一度だけ表示するため、その場で
+`sops` に書かないと全クライアントが黙って死ぬ (2026-11 に実際に踏んだ)。
+
+復旧は管理 API でガワだけ発行するのが速い。パスワードは sops から読む
+(シェル履歴に残さない)。
+
+```sh
+cd ~/.ghq/github.com/Comamoca/dotfiles
+nix shell nixpkgs#sops -c sops -d secrets/weave-os.env > /tmp/wo.env   # chmod 600
+PW=$(sed -n 's/^ROUTER_ADMIN_PASSWORD=//p' /tmp/wo.env)
+curl -s -c /tmp/jar -X POST http://127.0.0.1:18080/admin/v1/auth/login \
+  -H 'content-type: application/json' \
+  --data-binary "$(jq -cn --arg p "$PW" '{password:$p}')"      # {"ok":true,...}
+curl -s -b /tmp/jar -X POST http://127.0.0.1:18080/admin/v1/keys \
+  -H 'content-type: application/json' \
+  -d '{"name":"sops-weave-os.env (all agents)","scope":"routing"}' \
+  -o /tmp/newkey.json    # {"key":{...},"token":"rk_..."}
+```
+
+`token` を `sops set` で `WEAVE_ROUTER_KEY` に入れ、`home-manager switch`
+→ 下記の「反映漏れ」を潰す。管理 API は `rk_...` を受け付けない
+(データプレーンキーで新しいキーを発行できないよう `WithAdminOnly`) ので、
+ログインクッキーが必要。
+
+### ローテーション後の反映漏れ (全部のクライアントに効かせる)
+
+`/run/user/1000/weave-os.env` を更新しただけでは届かない場所が 3 つある。
+
+1. **systemd ユーザーマネージャの環境変数** — `opencode-server.service` は
+   `EnvironmentFile` を持たず、マネージャから継承した `WEAVE_ROUTER_KEY` を
+   使う。ログイン時の値が残るので
+   `systemctl --user set-environment WEAVE_ROUTER_KEY="$K"` してから
+   `systemctl --user restart opencode-server`。
+2. **`~/.omnigent/secrets.json`** — `home.activation.omnigentSecret` が env
+   ファイルから流し込むが、activation が sops-nix より先に走ると古い値が
+   入る。`grep -c -- "$K" ~/.omnigent/secrets.json` が 0 なら
+   `OMNIGENT_DISABLE_KEYRING=1 OMNIGENT_CONFIG_HOME=~/.omnigent \
+   omni-secret omniroute "$K"` で入れ直し、`systemctl --user restart omnigent`。
+3. **起動中プロセスの env** — `vixd` / `dsh-web` / `omnigent` /
+   `opencode-server` は起動時に読むので再起動する。
+   `tr '\0' '\n' < /proc/$(systemctl --user show -p MainPID --value vixd)/environ`
+   で実際に入っている値を確認できる。端末のシェルも起動時の export を
+   保持するので、maki / jcode / dsh (CLI) は**新しい端末**で使う。
+
+`bin/scripts/weave-router/check --all` が配線 (51 ok)、`--routes` が実ターン
+(1 リクエスト) を確認する。`--router` はキーの**存在**しか見ないので、
+キーが DB にあるかは `/validate` で判定する。
+
+## 上流キー (OmniRoute) のローテーション
 
 `secrets/weave-os.env` の `OPENROUTER_API_KEY` は変数名が紛らわしいが中身は
-OpenCode Go の API キー (`oc_sk_...`) で、これが切れる (無効化される) と
-**ルーターキーは無傷なのに全クライアントが 401 で落ちる**。
+OmniRoute の API キー (変数名は互換性のため変えていない)。これが失効・無効化
+されると **ルーターキーは無傷なのに全クライアントが上流の 401 で落ちる**。
 
-**症状** — `/v1/chat/completions` も `/v1/messages` も次を返す。
-クライアント側の `rk_...` は有効 (`/validate` で `valid: true`) なので、
-pi / Claude Code / jcode の配線を疑わないこと。
+**症状** — `/v1/chat/completions` も `/v1/messages` も上流の認証エラーを
+そのまま返す。クライアント側の `rk_...` は有効 (`/validate` で `valid: true`)
+なので、クライアントの配線を疑わないこと。旧 OpenCode Go 上流では次の
+`api_key_expired` だった。
 
 ```json
 {"error":{"type":"authentication_error","code":"api_key_expired",
  "message":"This API key has expired. Create a new API key in OpenCode Console ..."}}
 ```
 
-**ローテーション手順** — OpenCode Console で新しいキーを発行して
-`~/.config/jcode/opencode-go.env` の `OPENCODE_GO_API_KEY` に入れておき、
-それをルーターへ回す (2026-10-18 にこの手順で解消済み)。
+**ローテーション手順** — OmniRoute 側で新しいキーを発行し、シェル履歴に
+残らないようファイル経由で `OPENROUTER_API_KEY` に上書きする。
 
 ```sh
 cd ~/.ghq/github.com/Comamoca/dotfiles
-KEY=$(grep '^OPENCODE_GO_API_KEY=' ~/.config/jcode/opencode-go.env | cut -d= -f2-)
-printf '%s' "\"$KEY\"" > "$JCODE_SCRATCH_DIR/newkey.json"
+# 事前に新しい上流キーを /tmp/weave-upstream-key に保存しておく
+t=$(mktemp)
+printf '%s' "\"$(cat /tmp/weave-upstream-key)\"" > "$t"
 # sops set は in-place で書き換える (stdout への出力は無い)
 nix shell nixpkgs#sops -c sops set --value-file secrets/weave-os.env \
-  '["OPENROUTER_API_KEY"]' "$JCODE_SCRATCH_DIR/newkey.json"
-rm -f "$JCODE_SCRATCH_DIR/newkey.json"
+  '["OPENROUTER_API_KEY"]' "$t"
+rm -f "$t" /tmp/weave-upstream-key
 home-manager switch --flake .#Home --impure   # sops-nix の格納コピーを更新
-systemctl --user restart weave-os.service
+systemctl --user restart weave-os.service     # 上流キーは起動時に読まれる
 ```
+
+**クライアント側の鍵は変えなくてよい** — `rk_...` はルーターの DB にあり、
+上流キーとは別。クライアントは `/run/user/1000/weave-os.env` を
+`WEAVE_ROUTER_KEY` として読むだけ (opencode はプラグイン、dsh は `apiKeyEnv`、
+droid は helper script、maki は `fish.nix` の export) なので、上流キーの
+ローテーションで触る場所は無い。
 
 **注意** — sops-nix は **switch 時の Nix ストアへ取り込んだ暗号ファイル**を
 復号する。`systemctl --user start sops-nix.service` を実行しても格納コピーは
@@ -91,117 +159,211 @@ generation へ戻すと、その generation が持つ暗号ファイル (期限�
 sops-nix が復号し直し、ルーターが再び `api_key_expired` になる。
 ロールバックした場合は generation を戻すか、ローテーション手順をやり直すこと。
 
-**クライアント側の注意** — `docker kill weave-os-server-1` は
+**docker kill の注意** — `docker kill weave-os-server-1` は
 `restart: unless-stopped` の保護対象外で、**自動復帰しない**
 (`docker stop` と同様、ドキュメント冒頭の既知の挙動)。
 `systemctl --user restart weave-os.service` で戻すこと。
 
 ## 配線済みのクライアント
 
-### Claude Code
+次の 8 クライアントすべてで、weave が **既定プロバイダ**になっている。
+どれもルーターキー (`WEAVE_ROUTER_KEY`) と `ROUTER_MODEL_ID_MAP` の
+   カタログ ID (後述の auto + 7 個) だけを使い、コンボ (`auto/*`,
+   `static-thrifty`)
+は使わない。既定モデルは接頭辞の有無を除き全クライアント共通で
+`auto` (cluster スコアラーによる自動選択。ルーターの REQUEST model は
+advisory なので、これで全候補からの自動ルーティングになる)。
 
-`npx @weave-os/router --claude --base-url http://127.0.0.1:18080` で配線済み。
-`~/.claude/settings.json` に以下が入っている。
+| クライアント | 設定ファイル | 既定モデル | 認証 | 反映方法 |
+| --- | --- | --- | --- | --- |
+| opencode | `config/opencode/opencode.json` + `config/opencode/plugins/weave-key.ts` | `weave/auto` | プラグインが `provider.weave` にだけ `WEAVE_ROUTER_KEY` を注入 | opencode 再起動 |
+| omo | `config/omo/omo.jsonc` | `weave/auto` (エージェント毎) | `WEAVE_ROUTER_KEY` | opencode 再起動 |
+| dsh | `config/dsh/omniroute-provider.yml` (参照用) + `~/.dsh/profiles/*/cordis.patch.yml` | `auto` | `apiKeyEnv: WEAVE_ROUTER_KEY` | 新セッション |
+| jcode | `~/.jcode/config.toml` の `[providers.weave]` + `~/.config/jcode/weave-os.env` (symlink) | `auto` | `WEAVE_ROUTER_KEY` | 新セッション |
+| vix | `~/.vix/providers.json` の `weave` | 接頭辞 `weave/` で選択。`models` は auto-compaction 用の文脈長。settings.json の `model` も `weave/auto` | `WEAVE_ROUTER_KEY` | `systemctl --user restart vixd` |
+| droid | `~/.factory/settings.json` の `customModels` (8 件) | `custom:auto` (`sessionDefaultSettings`) | `apiKeyHelper: ~/.bin/scripts/weave-api-key` | モデル解決ごとに読む (再起動不要) |
+| maki | `config/maki/providers.toml` の `[weave]` | `weave/auto` | `api_key_env = "WEAVE_ROUTER_KEY"` | 新セッション |
+| omnigent | `omnigent.nix` | `auto` | `WEAVE_ROUTER_KEY` | `systemctl --user restart omnigent` |
 
-- `env.ANTHROPIC_BASE_URL = http://127.0.0.1:18080`
-- `env.ANTHROPIC_CUSTOM_HEADERS` に `X-Weave-Router-Key: rk_...`
-- `~/.claude/commands/` に `/router-status` `/router-off` `/router-on`
-  `/force-model` (`/fm`) `/router-models` などのスラッシュコマンド
+補足:
 
-Claude のプラン認証はそのままクライアント側に残っているので、ルーターが
-Anthropic を選んだときはプランの利用枠がそのまま使われる。既存の
-ステータスライン (`~/.claude/statusline.sh`) はインストーラが自動で守るが、
-**`attribution` (commit/PR クレジット) は install / update のたびに Weave Router
-付きへ書き換わる**ので、空にしたい場合は毎回あとで空へ戻す必要がある
-(`update --claude` で確認済み・非冪等)。env (base URL / ヘッダ) は冪等。
+- dsh のプロファイルは `acp` `headless` `tui` `web` `dsh-tui` の 5 つ。
+  `dsh-tui` は空パッチだったので、`--client dsh` が通る最小エントリを足した。
+- jcode は `default_provider = "weave"`。`~/.jcode/config.toml` の omniroute
+  用マーカーブロックは generator の持ち物なので触らない。
+- maki は `providers.toml` の tier (`weak` / `medium` / `strong` /
+  `compaction`) をカタログ ID で割り当てる。平文キーは置かず、`fish.nix` が
+  sops の env ファイルから `WEAVE_ROUTER_KEY` を export する。
+- omnigent のプロバイダ名は `omniroute` のまま (`pkgs/omnigent` に
+  ハードコード)。base URL だけ weave の 18080 を指す。
+- opencode は `omniroute` と `ollama` のプロバイダも残してある。明示的に
+  切り替えれば使える (自動フォールバックではない。後述)。
 
-### pi
+## 未配線のクライアント
 
-`npx @weave-os/router --pi --base-url http://127.0.0.1:18080` で配線済み。
+意図的に weave を通していない。`npx @weave-os/router off --<target>` /
+`--uninstall --<target>` で切り離した状態を保つ。
 
-- `~/.pi/agent/models.json` に `weave` プロバイダ (Anthropic Messages 形式)
-- `~/.pi/agent/settings.json` で `defaultProvider: "weave"`,
-  `defaultModel: "claude-haiku-4-5"` (拡張機能が登録するモデル ID に必須)
-- `~/.pi/agent/.weave_router_key` にルーターキー
-- 拡張機能 `npm:@weave-os/router` (Loom 表示、`/fm`、subagent dispatch 等)
+- **Claude Code**: 次節の Threads 衝突で一部ターンが 400 / 404 になる。
+  Claude 系の行は Anthropic 直結へ流れるため、OmniRoute 経由にもならない。
+- **pi**: `pi -p` がモデル解決 (`GET /v1/models`) で止まる既知の癖
+  (「既知の罠」参照)。対話 TUI は動くが、非対話はハングする。昇格ハンドオフ
+  (`POST /v1/route/handoff`) は `ROUTER_PI_HANDOFF_SECRET` (≥32 bytes、
+  `secrets/weave-os.env`) が無いと 503。
+- **codex**: リポジトリ方針でプロバイダ / モデルを pin しない。
+- **aider**: 別系統の直結構成を使っている。
 
-`pi -p` (非対話モード) は **モデル解決 (`GET /v1/models`) で止まって
-進まない** (2026-10-18 時点、`--no-extensions` / 明示 `--model` 指定でも再現)。
-上流キーの期限切れとは無関係で、ルーターがルーターキー (Bearer) の
-`/v1/models` を拒否して x-api-key を要求する既知の癖が原因。pi がチャット
-リクエストを1件も送らないままハングする。対話 (TUI) と
-`pi auth check --provider weave` (→ `{"status":"ready"}`) は正常に使える。
+## 既知の罠
 
-pi の昇格ハンドオフ (`POST /v1/route/handoff`) は
-`ROUTER_PI_HANDOFF_SECRET` (≥32 bytes、`secrets/weave-os.env`) が無いと 503
-になる。設定無いと pi はリクエストを中断するので注意。
+1. **認証ヘッダがエンドポイントで違う**: `/v1/chat/completions` は
+   `Authorization: Bearer rk_...`、`/v1/messages` は `x-api-key: rk_...`。
+2. **`/v1/models` は使えない**: ルーターの `/v1/models` は Anthropic への
+   パススルーで、`rk_...` をそのまま上流へ転送するため 401 になる。モデル
+   一覧の取得に使わない (`pi -p` のハングもこれ)。
+3. **`/v1/route` はプレビュー**: 常にクラスタの選択を返し、リクエストの
+   `model` を無視する。ルーティングの検証に使わない。
+4. **リクエストの `model` は助言**: 実ターンではクラスタのスコアラーが決める。
+   固定できるのは `x-weave-force-model: <catalog id>` だけで、カタログ外の ID は
+   HTTP 400 で拒否される。
+5. **probe 罠**: `max_tokens <= 4` は probe ターンと判定され、
+   `z-ai/glm-5.3-flash` にハードピンされる。title 生成と compaction も
+   同じハードピンに入る。スモークテストは必ず `max_tokens >= 8`。
 
-### jcode
+## フォールバック
 
-`jcode login --provider openai-compatible` で配線済み (2026-10-08)。**jcode の
-デフォルトプロバイダ**になっている。
+ルーターが落ちたときに設定だけで OmniRoute へ自動フォールバックする構成は
+**ほぼ取れない**。weave は `rk_...` とカタログ ID、OmniRoute は
+`OMNIROUTE_API_KEY` と raw ID を要求し、リクエスト時に両方を書き換えられる
+クライアントが無いため。例外は omo の `fallback_models` で、プロバイダ名 +
+モデルを指定できる唯一の仕組み。omo は `weave/<catalog id>` を数段並べ、
+最後に `omniroute/<raw id>` を 1 つだけ置く。
 
-- `~/.config/jcode/openai-compatible.env` に base URL
-  (`JCODE_OPENAI_COMPAT_API_BASE=http://127.0.0.1:18080/v1`) とルーターキー
-- `~/.jcode/config.toml` の `[provider]` で
-  `default_provider = "openai-compatible"`, `default_model = "auto"`
-- ログイン時の検証 (`provider_smoke`) は **失敗するが正常**: ルーターの
-  `/v1/models` がルーターキー (Bearer) を拒否して x-api-key を要求するため
-  モデル一覧が取得できないだけ。推論 (`/v1/chat/completions`) は正常に
-  動作し、`auto` 指定でリクエストごとのモデル選択が効く (検証済み)
-- 直結 (OpenCode Go) に戻す場合は `default_provider` を `opencode-go` へ
-  戻すか、セッション内で `/model` で切り替える
-- jcode は Anthropic 資格を持たないので、OpenCode Go が落ちると
-  Anthropic ベースラインフェイルオフは効かずエラーになる
+それ以外は fail fast する。切り替えは手動:
 
-## 未配線のクライアント (任意)
+- `off` が使えるクライアント (Claude Code / pi / codex / opencode) は
+  `npx @weave-os/router off --<target>`。
+- 手で配線したクライアント (dsh / jcode / vix / droid / maki / omnigent) は
+  設定のバックアップを戻す。
 
-いずれも有効化するか切り離すかは自由。無効化は
-`npx @weave-os/router off --<target>` / `--uninstall --<target>`。
+## 検証ハーネス
+
+`bin/scripts/weave-router/check` が読み取り専用で配線を検査する。設定は
+書き換えず、秘密値も一切出力しない。
 
 ```sh
-# Codex (既定では home.nix の方針どおりプロバイダを pin しないので未配線)
-npx @weave-os/router --codex --base-url http://127.0.0.1:18080
-
-# opencode (インストーラは v2 必須。この環境は v1 なので未配線)
-npx @weave-os/router --opencode --base-url http://127.0.0.1:18080
+bin/scripts/weave-router/check --all          # 全部 (現在 46 ok / 0 FAIL)
+bin/scripts/weave-router/check --router       # 稼働 + 上流 URL + キーの有無
+bin/scripts/weave-router/check --map-values   # map の各値が OmniRoute で 200 か
+bin/scripts/weave-router/check --routes       # 実ターン 1 回 (max_tokens=8)
+bin/scripts/weave-router/check --client vix   # 1 クライアントだけ
 ```
+
+`--client` は `opencode` `omo` `omnigent` `dsh` `jcode` `vix` `droid` `maki`。
+`--routes` は `X-Router-Model` がカタログ ID であること、`X-Router-Decision`
+が `probe_hard_pin` でないことまで見る。要求モデルは無視されるので、応答に
+エコーされた `model` は検証しない。
+
+`--map-values` は到達可能性を **1 トークンの `chat/completions` 呼び出し**で
+確認する (素の上流 ID は `GET /v1/models` で 404 になるため、代替手段は無い)。
+HTTP 402 は失敗ではなくスキップ扱いで、理由に「upstream credits exhausted」
+が出る。
 
 ## ルーター側のローカル設定 (`weave-os.nix`)
 
-1. **ソースパッチ (x-opencode-session 注入)**
-   `OPENROUTER_BASE_URL` は OpenCode Go (`https://opencode.ai/zen/go/v1`) を
-   指すが、このエンドポイントは `x-opencode-session` の無いリクエストを
-   1件も通さない。ルーターは受信ヘッダを上流へ転送しないため、
-   `internal/providers/openaicompat/client.go` に注入処理を当てている。
-   置換は `--replace-fail` なのでタグを上げるとビルドが落ち、パッチの再確認
-   を促す。
+1. **ソースパッチ (`x-opencode-session` 注入ほか)**
+   注入パッチは OpenCode Go 向けに書いたもの。上流が OmniRoute になった今は
+   このヘッダを無視するので実質 no-op (無害) だが、パッチは残してある。
+   現在は 9 箇所の `--replace-fail` + jq パッチ (ロスターのクローン) で、
+   タグを上げて置換対象が変わるとビルドが落ち、パッチの再確認を促す
+   (`internal/providers/openaicompat/client.go` と
+   `internal/proxy/service.go` ほか)。
+
+   `--replace-fail` に含まれるのは:
+   - `internal/router/*` カタログでの `z-ai/glm-5.3-flash` 行への
+     `ProviderOpenRouter` 追記 (同梱のカタログは DeepInfra / Makora /
+     Together / Wafer / Fireworks しか束ねていないため、map が効かない)
+   - カタログへの `qwen/qwen3.8-flash` 新規行の追加
+     (v0.2.28 / v0.2.36 どちらにも無い)。これも最初から OpenRouter
+     バインディング付きで入れる
+   - `moonshotai/kimi-k2.7` と `z-ai/glm-5.3` 行への `ProviderOpenRouter`
+     追記 (パッチ6/7。どちらも Fireworks バインディングしか持たない)
+   - カタログへの `moonshotai/kimi-k3.1-pro` 新規行の追加 (パッチ8。
+     上流カタログに存在しないため OpenRouter バインディングのみで入れる)
 
 2. **`ROUTER_MODEL_ID_MAP`**
-   カタログ ID (`deepseek/deepseek-v4-flash` 等) を OpenCode Go の ID
-   (`deepseek-v4-flash`) へ書き換える。無しでは upstream が
-   `Model is unavailable` で400を返す。
+   カタログ ID を OmniRoute の raw ID へ書き換える。OmniRoute は OpenRouter
+   形式の `vendor/model` を解釈しないため、無いと上流が 400 を返す。左辺が
+   そのままクライアントが指定できるカタログ ID になる。
+
+   候補集合は **auto + 7 モデル**。`auto` は擬似カタログ ID: ルーターの
+   REQUEST model は advisory のため、これを既定にすると cluster スコアラーが
+   全候補から自動選択する (OpenRouter 経由で送信されることはない)。上流値は
+   プレフィックス無しのモデル名で、OmniRoute が直接解決する (全値の 200 を
+   `bin/scripts/weave-router/check --map-values` で実測):
+
+   | カタログ ID | 上流 ID | 単価 in/out (per 1M) |
+   | --- | --- | --- |
+   | `auto` | `deepseek-v4.1-flash` (到達性確認用) | — |
+   | `deepseek/deepseek-v4.1-flash` | `deepseek-v4.1-flash` | $0.30 / $1.20 |
+   | `z-ai/glm-5.3-flash` | `glm-5.3-flash` | $0.15 / $0.50 |
+   | `qwen/qwen3.8-flash` | `qwen3.8-flash` | $0.15 / $0.47 |
+   | `deepseek/deepseek-v4-pro-0813` | `deepseek-v4-pro` | $0.66 / $1.98 |
+   | `z-ai/glm-5.3` | `glm-5.3` | $1.40 / $4.40 |
+   | `moonshotai/kimi-k2.7` | `kimi-k2.7-code` | $0.95 / $4.00 |
+   | `moonshotai/kimi-k3.1-pro` | `kimi-k3.1-pro` | $2.00 / $10.00 |
+
+   v4-pro (bare) は retired 0423 ビルドで TierUnknown のため使わない
+   (TierMid の 0813 を代わりに登録)。
 
 3. **`ROUTER_EXCLUDED_MODELS`**
-   OpenRouter 紐付けのうち OpenCode Go が持たないモデル、および
-   chat/completions 非対応の `minimax/minimax-m2.7` を除外。無しでは
-   スコアラーがこれらを選び400で落ちる。対象はタグ更新時に
-   `internal/router/catalog/catalog.go` と
-   `https://opencode.ai/zen/go/v1/models` の突き合わせで見直すこと。
-   (効き目はリクエスト時に確認するしかない: 除外モデルへの `x-weave-force-model`
-   は400で拒否される。`npx @weave-os/router models --claude` の一覧は
-   selfhosted では除外を反映せず「ルーターが扱える全モデル」を出すだけ。)
+   OpenRouter バインディングを持つ残りの 21 カタログ ID を列挙して排除し、
+   map 外のモデルがルーティングされないよう閉じている
+   (`moonshotai/kimi-k2.7` と `z-ai/glm-5.3` はパッチ6/7 で OpenRouter
+   バインディングを追加したため除外から外してある)。
 
-4. **Anthropic ベースラインフェイルオフの認証ゲート**
-   ルーティング先 (OpenCode Go) が失敗すると、ルーターは要求モデルを
+4. **候補集合 (ロスターのクローン)**
+   スコアラーは v0.75 ロスターに載っているモデルしか選ばない。そこで
+   `weave-os.nix` の jq パッチが
+   `internal/router/cluster/artifacts/v0.75/model_registry.json` に
+   ドナー行のクローンを追加する (`model_features.json`
+   `model_axes.json` `quality_means.json` も同様):
+
+   | 追加するモデル | クローン元 (ドナー) |
+   | --- | --- |
+   | `deepseek/deepseek-v4.1-flash` | `deepseek/deepseek-v4-flash` |
+   | `z-ai/glm-5.3-flash` | `z-ai/glm-5.2` |
+   | `qwen/qwen3.8-flash` | `qwen/qwen3.7-plus` |
+   | `deepseek/deepseek-v4-pro-0813` | `deepseek/deepseek-v4-pro` |
+   | `z-ai/glm-5.3` | `z-ai/glm-5.2` |
+   | `moonshotai/kimi-k3.1-pro` | `moonshotai/kimi-k2.7` |
+
+   `moonshotai/kimi-k2.7` はドナー自身がロスター在籍のためクローン不要。
+
+   クローンはドナーのルーティング特性を引き継ぐ。強制のないトラフィックは、
+   低ティアでコスト最適なドナー `deepseek/deepseek-v4.1-flash` に落ちるのが
+   実運用上の帰結。残りのモデルは `x-weave-force-model` と、対応する
+   クライアントでのモデル指定で選べる。(auto は擬似 ID のため force 先には
+   なれない: カタログ ID でないと 400 になる)。
+
+5. **ハードピン**
+   probe / タイトル生成 / compaction ターンは
+   `z-ai/glm-5.3-flash` (プロバイダ `openrouter`) にハードピンされる
+   (`ROUTER_HARD_PIN_MODEL` / `ROUTER_HARD_PIN_PROVIDER`)。ピン先の
+   カタログ行は既定で OpenRouter バインディングを持たないため、
+   ソースパッチで `ProviderOpenRouter` を追加してある
+   (v0.2.28 / v0.2.36 どちらのカタログにも無い新規行)。
+   コード既定のプロバイダは `anthropic` だが、この環境では資格情報が無い。
+
+6. **Anthropic ベースラインフェイルオフの認証ゲート**
+   ルーティング先 (OmniRoute) が失敗すると、ルーターは要求モデルを
    Anthropic で再試行する。リクエスト元が Anthropic の資格情報を持っていない
-   クライアント (pi / jcode 等) では、その再試行がルーターキーを x-api-key
+   クライアント (jcode など) では、その再試行がルーターキーを x-api-key
    として上流へ渡し、401 がそのまま返って本来のエラーも隠れる。
    `internal/proxy/service.go` の `baselineViable` に
-   「Anthropic へ出せる資格情報が在る」条件を足してある。Claude Code は
-   OAuth 資格を持つので従来どおりフォールバックできる。
+   「Anthropic へ出せる資格情報が在る」条件を足してある。Anthropic 資格を
+   持つクライアントだけが従来どおりフォールバックできる。
 
-5. **`WV_CAPTURE_CONTENT=hashed`** (原因調査時だけ入れる一時設定)
+7. **`WV_CAPTURE_CONTENT=hashed`** (原因調査時だけ入れる一時設定)
    上流エラーの本文 (`body_preview`) をログに出すための設定。`hashed` でも
    `... start` 系ログ行の `prompt_preview` に先頭約200文字が入るので、
    調査が終わったら設定を削除して `off` に戻すこと (container 再作成で
@@ -229,22 +391,27 @@ anthropic-beta, cache_control, ..., model, ..., system, thinking. ...",
 
 `previous_message_id` が参照するスレッドが無い場合は404で返る。
 ルーター v0.2.28 には Threads 概念自体が無い (`previous_message_id` の参照ゼロ)
-ので、設定では解消できない。当方のパッチ (OpenCode Go 経路・フェイルオフの
+ので、設定では解消できない。当方のパッチ (上流ヘッダ注入・フェイルオフの
 ゲート) は Anthropic 経路に触れていない。
 
 **影響範囲** — 対話セッションの一部ターンのみ。単発の `claude -p` では発生しない
-(スレッドが作られないため)。pi / OpenCode Go 経路は無関係。
+(スレッドが作られないため)。weave を通さないクライアントは無関係。
 
-**回避** — 影響が大きいときは Claude Code の配線を切り外す (設定は残る):
+**回避** — Claude Code はこの理由で配線していない (「未配線のクライアント」
+参照)。再接続したいときだけ次を使う (設定は残る):
 
 ```sh
 npx @weave-os/router off --claude    # Claude Code を直結に戻す
 npx @weave-os/router on --claude     # 再開
 ```
 
-上流で Threads 対応が入ったらタグを上げてパッチ4つを再確認すると解消見込み。
+上流で Threads 対応が入ったらタグを上げてパッチ6つを再確認すると解消見込み。
 
-設定変更後はイメージ再ビルドと再起動が必要:
+### リビルド手順
+
+`weave-os.nix` のカタログ ID やロスターのクローンを変えたときは、
+compose ファイルの再構築と `server` コンテナの作り直しが必要
+(`home-manager switch` 無しで反映する。今回もこの手順で適用した):
 
 ```sh
 ln -sfn "$(nix build --no-link --print-out-paths \
@@ -252,8 +419,13 @@ ln -sfn "$(nix build --no-link --print-out-paths \
   ~/.local/share/weave-os/docker-compose.yml   # home-manager switch でも同じ結果
 DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock \
   docker compose -f ~/.local/share/weave-os/docker-compose.yml build server
-systemctl --user restart weave-os.service
+DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock \
+  docker compose -f ~/.local/share/weave-os/docker-compose.yml up -d --force-recreate server
 ```
+
+`up -d --force-recreate server` で再作成するのは `server` だけ
+(postgres と pubsub エミュレータは既存のものを使い続ける)。
+`systemctl --user restart weave-os.service` でも同じ効果がある。
 
 ## Web ダッシュボード (ログイン)
 
@@ -273,17 +445,27 @@ sops へ書き戻して `home-manager switch` + `systemctl --user restart weave-
 
 ```sh
 K=rk_...
-# OpenAI 形式
-curl -s http://127.0.0.1:18080/v1/chat/completions \
+# OpenAI 形式 (max_tokens は 8 以上。<=4 は probe 扱いでハードピンされる)
+curl -sD- http://127.0.0.1:18080/v1/chat/completions \
   -H "Authorization: Bearer $K" -H 'content-type: application/json' \
-  -d '{"model":"auto","messages":[{"role":"user","content":"ping"}]}'
+  -d '{"model":"deepseek/deepseek-v4.1-flash","max_tokens":16,
+       "messages":[{"role":"user","content":"ping"}]}'
 # Anthropic 形式
 curl -s http://127.0.0.1:18080/v1/messages \
   -H "x-api-key: $K" -H 'anthropic-version: 2023-06-01' \
   -H 'content-type: application/json' \
-  -d '{"model":"auto","max_tokens":32,"messages":[{"role":"user","content":"ping"}]}'
-# ルーティング判断だけ見る
+  -d '{"model":"deepseek/deepseek-v4.1-flash","max_tokens":32,
+       "messages":[{"role":"user","content":"ping"}]}'
+# モデル固定 (カタログ ID のみ。auto は擬似 ID なので force には使えない。
+# 外すと 400)
+curl -s http://127.0.0.1:18080/v1/chat/completions \
+  -H "Authorization: Bearer $K" -H 'x-weave-force-model: moonshotai/kimi-k2.7' \
+  -H 'content-type: application/json' \
+  -d '{"model":"auto","max_tokens":16,
+       "messages":[{"role":"user","content":"ping"}]}'
+# スコアリングのプレビュー (要求モデルは無視される。検証には使わない)
 curl -s http://127.0.0.1:18080/v1/route \
   -H "Authorization: Bearer $K" -H 'content-type: application/json' \
-  -d '{"model":"auto","messages":[{"role":"user","content":"fix the test"}]}'
+  -d '{"model":"deepseek/deepseek-v4.1-flash",
+       "messages":[{"role":"user","content":"fix the test"}]}'
 ```
