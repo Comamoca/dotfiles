@@ -111,6 +111,46 @@ When asked to evaluate, apply, or test Emacs Lisp changes:
 - Do **not** leave application of changes to the user; apply them via
   `emacsclient` and verify the result.
 
+## Troubleshooting: `Frames are not in use or not initialized`
+
+The pgtk build (`emacs-git-pgtk`) raises this error from
+`check_pgtk_display_info` (`src/pgtkfns.c`) whenever a request needs display
+info while the daemon has **no live pgtk frame** — `x_display_list` is only
+populated once a graphical frame exists. A systemd-started `coding` daemon that
+nobody has opened a window on is exactly that state, so **every**
+`emacsclient -s coding -e ...` fails, including `(+ 1 2)`. The form never runs
+(verified: a side-effecting form left no trace).
+
+The message is *not* an init.el bug and not a stale socket. `emacsclient -t`
+fails the same way (a TTY frame is not a pgtk frame), and so does a pristine
+`emacs -Q --fg-daemon`.
+
+Fix: give the daemon one hidden frame. After this, plain `-e` works for the
+rest of the daemon's life.
+
+```bash
+# 1. create a frame and hide it in the same round trip
+emacsclient -s coding -c -n --eval '(progn (set-frame-parameter nil (quote visibility) nil) :hidden)'
+
+# 2. verify
+emacsclient -s coding -e '(+ 1 2)'   # => 3
+emacsclient -s coding -e '(mapcar (lambda (f) (list (framep f) (frame-parameter f (quote visibility)))) (frame-list))'
+# => ((pgtk nil) ...)  ← the hidden frame
+```
+
+Notes:
+
+- Requires `WAYLAND_DISPLAY` in the *client* environment (the frame is created
+  on the client's display). Pass it explicitly when unsure:
+  `WAYLAND_DISPLAY=wayland-1 emacsclient ...`.
+- This must be redone after every daemon restart (`Restart=on-failure`,
+  `sd-switch` on `home-manager switch`, `systemctl --user restart emacs@coding`).
+- `visibility nil` keeps the window off screen, but `server-after-make-frame-hook`
+  still runs once (dashboard, `exec-path-from-shell`, flycheck scratch tweak).
+  That is the same path a normal client connection takes.
+- If a `-e` call fails this way mid-task, prefer this over spawning a standalone
+  `emacs --batch` process.
+
 ## Pre-Flight Syntax Check
 
 Before loading a changed `init.el` or elisp file into a daemon, verify that the
