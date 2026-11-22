@@ -666,6 +666,10 @@ rec {
         recursive = true;
       };
 
+      # herdr の設定。herdr は onboarding フラグなどを config.toml に書き込むため、
+      # store のコピーではなくリポジトリの作業ツリーを直接参照する (niri と同じ)。
+      ".config/herdr/config.toml".source = symlink /${dotfiles}/config/herdr/config.toml;
+
       # ".config/kitty/kitty.conf" = {
       #   source = pkgs.substituteAll {
       #     name = "kitty_themes";

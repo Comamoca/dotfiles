@@ -1,0 +1,186 @@
+onboarding = false
+# herdr configuration
+# Generated from ~/.tmux.conf settings (2026-07-20)
+
+# ── Theme ──────────────────────────────────────────────
+# Catppuccin Macchiato — exact colors from tmux.conf
+[theme]
+name = "catppuccin"
+
+# Catppuccin Macchiato palette overrides to match tmux exactly
+[theme.custom]
+panel_bg = "#24273a"
+accent = "#91d7e3"
+surface0 = "#363a4f"
+surface1 = "#5b6078"
+overlay0 = "#5b6078"
+red = "#ed8796"
+green = "#a6da95"
+yellow = "#eed49f"
+blue = "#8aadf4"
+
+# ── Terminal defaults ──────────────────────────────────
+[terminal]
+# tmux: set-option -g default-shell /usr/bin/fish
+# NixOS: fish は /usr/bin/fish に存在しないため $SHELL に任せる
+# default_shell = ""
+
+# ── Keybindings (modeled after tmux C-a prefix) ────────
+[keys]
+# tmux: set -g prefix C-a
+prefix = "ctrl+a"
+
+# Pane navigation: tmux bind h/j/k/l select-pane
+focus_pane_left  = "prefix+h"
+focus_pane_down  = "prefix+j"
+focus_pane_up    = "prefix+k"
+focus_pane_right = "prefix+l"
+
+# Pane swapping: prefix+shift+h/l (alt+shift+h/l は tab move に使う)
+swap_pane_left  = "prefix+shift+h"
+swap_pane_down  = "prefix+shift+j"
+swap_pane_up    = "prefix+shift+k"
+swap_pane_right = "prefix+shift+l"
+
+# Splitting: tmux bind |/v split-window -h, bind -/j split-window -v
+split_vertical   = ["prefix+v", "prefix+|"]
+split_horizontal = "prefix+minus"
+
+# Tab navigation
+new_tab       = ["prefix+c", "ctrl+t"]
+next_tab      = ["prefix+n", "alt+l"]
+previous_tab  = ["prefix+p", "alt+h"]
+
+# Spaces フォーカス移動: alt+shift+j/k で workspace 一覧の上下移動
+previous_workspace = "alt+shift+k"
+next_workspace     = "alt+shift+j"
+
+# Agents フォーカス移動: ctrl+alt+j/k で agent 一覧の上下移動
+previous_agent = "ctrl+alt+k"
+next_agent     = "ctrl+alt+j"
+
+# Other standard herdr bindings (all flat keys before [[entries]])
+copy_mode       = "prefix+b"
+toggle_sidebar  = "prefix+shift+b"
+resize_mode     = "prefix+r"
+# workspace_picker = "prefix+w"  # replaced by custom fzf picker below
+detach          = "prefix+q"
+zoom            = "prefix+z"
+close_pane       = "prefix+x"
+close_tab        = "prefix+shift+x"
+close_workspace  = "prefix+d"
+rename_tab      = "prefix+shift+t"
+rename_pane     = "prefix+shift+p"
+reload_config   = "prefix+shift+r"
+new_workspace   = "prefix+shift+n"
+
+# Navigate mode (workspace picker movement)
+# j/k reserved for workspace navigation; pane focus uses prefix+hjkl
+navigate_workspace_up   = "k"
+navigate_workspace_down = "j"
+navigate_pane_left      = "h"
+navigate_pane_right     = "l"
+
+# ── Tab move (Socket API: tab.move) ────────────────────
+[[keys.command]]
+key = "alt+shift+h"
+type = "shell"
+command = "herdr-tab-move-left.sh"
+description = "move tab left"
+
+[[keys.command]]
+key = "alt+shift+l"
+type = "shell"
+command = "herdr-tab-move-right.sh"
+description = "move tab right"
+
+# prefix+w: fzf workspace picker
+[[keys.command]]
+key = "prefix+w"
+type = "pane"
+command = "fish ~/.config/herdr/scripts/workspace-picker.fish"
+description = "fzf workspace picker"
+
+# ── Custom commands ────────────────────────────────────
+# Ctrl+p: paste clipboard content (tmux bind-key C-p paste-buffer)
+# ⚠️ 2026-10-05 無効化: opencode のコマンドパレット (Ctrl+P) と衝突するため。
+#    tmux ではプレフィックス押下後の C-p だったが、herdr ではフラットキーとなり
+#    常時 Ctrl+P を奪ってしまう。貼り付けは alacritty 標準の Ctrl+Shift+V / 中クリックを使用。
+# [[keys.command]]
+# key = "ctrl+p"
+# type = "shell"
+# command = "herdr pane send-keys --current --text (wl-paste 2>/dev/null || xsel -bo 2>/dev/null)"
+# description = "paste clipboard (like tmux C-p)"
+
+# Ctrl+g: ghq + fzf workspace creator
+[[keys.command]]
+key = "ctrl+g"
+type = "pane"
+command = "fish ~/.config/herdr/scripts/ghq-workspace.fish"
+description = "ghq + fzf workspace creator"
+
+# Ctrl+Alt+f: コーディングエージェントのセッション横断検索 (herdr-transcripts)
+# プラグイン本体は home-manager (pkgs/herdr-transcripts) が入れる。
+[[keys.command]]
+key = "ctrl+alt+f"
+type = "shell"
+command = "\"${HERDR_BIN_PATH:-herdr}\" plugin pane open --plugin transcripts --entrypoint picker"
+description = "Search session transcripts"
+
+# ── UI ─────────────────────────────────────────────────
+[ui]
+# tmux: set -g mouse on
+mouse_capture = true
+
+# Match tmux-like behavior: don't prompt for tab names
+prompt_new_tab_name = false
+
+# Hide tab bar when only one tab exists (cleaner look)
+hide_tab_bar_when_single_tab = true
+
+# Sidebar width defaults
+sidebar_width = 26
+sidebar_min_width = 18
+sidebar_max_width = 36
+
+# Agent panel: group by workspace
+agent_panel_sort = "spaces"
+
+# Accent for borders and highlights
+accent = "#91d7e3"
+
+# ── Notifications ──────────────────────────────────────
+[ui.toast]
+# Show herdr in-app toasts for agent state changes
+delivery = "herdr"
+delay_seconds = 1
+
+[ui.toast.herdr]
+position = "bottom-right"
+
+[ui.toast.clipboard]
+enabled = true
+position = "bottom-center"
+
+# ── Sound notifications for background agents ──────────
+[ui.sound]
+enabled = false  # opt-in; set true if you want audio alerts
+
+# ── Session ────────────────────────────────────────────
+[session]
+# Resume agent sessions on restart (like tmux-continuum)
+resume_agents_on_restore = true
+
+# ────────────────────────────────────────────────────────
+# Notes:
+# - herdr sidebar is fixed on the left (tmux status bar was at top).
+#   herdr doesn't support a top-position status bar.
+# - tmux C-q unbind → herdr doesn't bind C-q (no conflict).
+# - tmux escape-time 0 → not applicable to herdr.
+# - tmux terminal-overrides / tmux-256color → herdr manages terminal internally.
+# - tmux set-titles / base-index → herdr handles these natively.
+# - tmux M-H/M-L (Alt+Shift+h/l) swap-window → mapped to workspace prev/next
+#   (herdr has no direct tab-swap equivalent; workspace-level navigation is closest)
+
+[experimental]
+kitty_graphics = true
