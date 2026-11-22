@@ -18,23 +18,28 @@ pkgs.stdenvNoCC.mkDerivation {
   dontBuild = true;
 
   installPhase = ''
-        runHook preInstall
+    runHook preInstall
 
-        mkdir -p $out/share/herdr-transcripts
-        cp transcripts transcripts.py herdr-plugin.toml README.md LICENSE \
-          $out/share/herdr-transcripts/
+    mkdir -p $out/share/herdr-transcripts
+    cp transcripts transcripts.py herdr-plugin.toml README.md LICENSE \
+      $out/share/herdr-transcripts/
 
-        substituteInPlace $out/share/herdr-transcripts/transcripts \
-          --replace-fail 'set -euo pipefail' 'set -euo pipefail
-    export PATH="${runtimePath}:$PATH"'
+    # herdr の外からも `transcripts list` などを試せるようにする。
+    # ランチャーは symlink を解決して自分のディレクトリを探す。
+    mkdir -p $out/bin
+    ln -s $out/share/herdr-transcripts/transcripts $out/bin/transcripts
 
-        runHook postInstall
+    substituteInPlace $out/share/herdr-transcripts/transcripts \
+      --replace-fail 'set -euo pipefail' 'set -euo pipefail; export PATH="${runtimePath}:$PATH"'
+
+    runHook postInstall
   '';
 
   meta = with pkgs.lib; {
     description = "Search coding-agent session transcripts with fzf and resume them in Herdr";
     homepage = "https://github.com/hxreborn/herdr-transcripts";
     license = licenses.gpl3Plus;
+    mainProgram = "transcripts";
     platforms = platforms.unix;
   };
 }
