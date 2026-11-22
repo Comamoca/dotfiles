@@ -1462,6 +1462,24 @@ rec {
         fi
   '';
 
+  # herdr-transcripts (コーディングエージェントのセッション横断検索) を
+  # herdr のプラグインとして登録する。登録状態は ~/.config/herdr/plugins.json
+  # に閉じているため、store path が変わるたびに link し直す。
+  # `herdr plugin link` は稼働中のサーバーに通知するので、サーバー未起動時は
+  # 失敗する。その場合は次回 herdr 起動後に手で link すればよいので、
+  # activation 自体は止めない。
+  home.activation.linkHerdrTranscripts = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+    PLUGIN_ROOT="${pkgs.herdr-transcripts}/share/herdr-transcripts"
+    HERDR_BIN="${pkgs.herdr}/bin/herdr"
+
+    if [ -x "$HERDR_BIN" ] && ! "$HERDR_BIN" plugin list 2>/dev/null \
+        | ${pkgs.gnugrep}/bin/grep -qF "local:$PLUGIN_ROOT"; then
+      echo "Linking herdr-transcripts plugin..."
+      "$HERDR_BIN" plugin link "$PLUGIN_ROOT" >/dev/null 2>&1 \
+        || echo "  ⚠ herdr is not running; link later with: herdr plugin link $PLUGIN_ROOT"
+    fi
+  '';
+
   systemd.user.services.niri-scratchpad-daemon = {
     Unit = {
       Description = "niri-scratchpad daemon";

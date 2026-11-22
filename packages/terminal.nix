@@ -48,6 +48,7 @@ with pkgs;
   zellij
   tmux
   herdr
+  herdr-transcripts
   leaf
 
   # File managers

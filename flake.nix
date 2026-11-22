@@ -95,6 +95,14 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # herdr のプラグイン (コーディングエージェントのセッション横断検索)。
+    # flake ではないので flake = false でツリーだけ取得し、pkgs/herdr-transcripts
+    # でパッケージ化して `herdr plugin link` する。
+    herdr-transcripts = {
+      url = "github:hxreborn/herdr-transcripts";
+      flake = false;
+    };
+
     hunk = {
       url = "github:modem-dev/hunk";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -340,6 +348,10 @@
                     xremap = inputs.xremap.packages.${pkgs.stdenv.hostPlatform.system}.default;
                     worktrunk = inputs.worktrunk.packages.${system}.default;
                     herdr = inputs.herdr.packages.${system}.default;
+                    herdr-transcripts = import ./pkgs/herdr-transcripts {
+                      pkgs = final;
+                      src = inputs.herdr-transcripts;
+                    };
                     hunk = inputs.hunk.packages.${system}.default;
                     kakehashi = inputs.kakehashi.packages.${system}.default;
                     shinycolors-jacket = import ./pkgs/shinycolors-jacket { pkgs = final; };

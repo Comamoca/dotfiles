@@ -782,6 +782,22 @@
         "type": "github"
       }
     },
+    "herdr-transcripts": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1791452117,
+        "narHash": "sha256-VzCtGjdoH6iD4garCTZV9IiTZnXBylo39r3ng70F0w0=",
+        "owner": "hxreborn",
+        "repo": "herdr-transcripts",
+        "rev": "5de0b9c645f69d1c577ec210058ee2626bf6c03d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "hxreborn",
+        "repo": "herdr-transcripts",
+        "type": "github"
+      }
+    },
     "hermes-agent": {
       "inputs": {
         "flake-parts": "flake-parts_2",
@@ -1843,6 +1859,7 @@
         "gleam-overlay": "gleam-overlay",
         "go-overlay": "go-overlay",
         "herdr": "herdr",
+        "herdr-transcripts": "herdr-transcripts",
         "hermes-agent": "hermes-agent",
         "hister": "hister",
         "home-manager": "home-manager_4",
