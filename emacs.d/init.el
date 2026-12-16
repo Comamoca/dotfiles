@@ -327,44 +327,22 @@ surrogate minibuffer frame errors."
   :bind ((:calendar-mode-map
           ("C-c c" . org-capture-from-calendar))))
 
-;; org-mode の改行: electric-indent-mode によって
-;; `org-indent-line' がリスト項目の本文位置(2桁)までインデントしてしまい、
-;; 続けて "- " を打つとネストが深くなる。現在行のインデントを引き継ぐようにする。
-(defun my/org-return-keep-indent ()
-  "現在行のインデントを引き継いで改行する `org-return'。
+;; org-mode の改行: electric-indent-mode によって `org-indent-line' が
+;; 前の行や箇条書きの本文位置までインデントしてしまうので、
+;; RET では常にインデントなし (行頭) で改行する。
+;; 次の項目を作るのは org 標準の M-RET (`org-meta-return')、
+;; チェックボックス付きの項目は M-S-RET (`org-insert-todo-heading')。
+(defun my/org-return-no-indent ()
+  "インデントせずに改行する `org-return'。
 表とソースブロックの中では通常の `org-return' の挙動を保つ。"
   (interactive)
   (if (or (org-at-table-p) (org-in-src-block-p))
       (call-interactively #'org-return)
-    (let ((indent (current-indentation)))
-      (call-interactively #'org-return)
-      (indent-line-to indent))))
-
-(defconst my/org-empty-item-re
-  "^[ \t]*\\(?:[-+*]\\|\\(?:[0-9]+\\|[A-Za-z]\\)[.)]\\)\\(?:[ \t]+\\[[ X-]\\]\\)?[ \t]*$"
-  "本文が空の箇条書き項目にマッチする。")
-
-(defun my/org-return-list-item ()
-  "箇条書きの中で改行したら次の項目を自動で挿入する。
-番号付きリストの採番とチェックボックスは `org-insert-item' が引き継ぐ。
-本文が空の項目で改行した場合は項目を削除してリストを抜ける。
-表とソースブロックの中では通常の `org-return'、
-それ以外では `my/org-return-keep-indent' の挙動になる。
-箇条書きの中で普通に改行したいときは C-j (`org-return-and-maybe-indent')。"
-  (interactive)
-  (cond
-   ((or (org-at-table-p) (org-in-src-block-p))
-    (call-interactively #'org-return))
-   ;; 空の項目 → 箇条書きを抜ける
-   ((and (org-at-item-p)
-         (save-excursion (forward-line 0) (looking-at-p my/org-empty-item-re)))
-    (delete-region (line-beginning-position) (line-end-position)))
-   ;; 箇条書きの中 → 次の項目を作る (nil が返ったら下の節に落ちる)
-   ((and (org-in-item-p) (org-insert-item (org-at-item-checkbox-p))))
-   (t (my/org-return-keep-indent))))
+    (call-interactively #'org-return)
+    (indent-line-to 0)))
 
 (with-eval-after-load 'org
-  (define-key org-mode-map (kbd "RET") #'my/org-return-list-item))
+  (define-key org-mode-map (kbd "RET") #'my/org-return-no-indent))
 
 (add-hook 'org-mode-hook
           (lambda ()
