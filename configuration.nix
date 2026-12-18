@@ -314,6 +314,33 @@ in
   # Enable networking
   networking.networkmanager.enable = true;
 
+  # 電源状態に合わせて power-profiles-daemon のプロファイルを自動で切り替える。
+  # AC 接続中は performance、バッテリー駆動中は power-saver。
+  # udev の power_supply イベント (抜き差し)、起動時、復帰時に判定し直す。
+  services.power-profiles-daemon.enable = true;
+  systemd.services.power-profile-auto = {
+    description = "Switch power profile by AC adapter state";
+    after = [ "power-profiles-daemon.service" ];
+    wants = [ "power-profiles-daemon.service" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig.Type = "oneshot";
+    script = ''
+      online=0
+      for ps in /sys/class/power_supply/*; do
+        if [ "$(cat "$ps/type" 2>/dev/null)" = Mains ] \
+          && [ "$(cat "$ps/online" 2>/dev/null)" = 1 ]; then
+          online=1
+        fi
+      done
+      if [ "$online" = 1 ]; then profile=performance; else profile=power-saver; fi
+      ${config.services.power-profiles-daemon.package}/bin/powerprofilesctl set "$profile"
+      echo "AC online=$online -> $profile"
+    '';
+  };
+  services.udev.extraRules = ''
+    SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ACTION=="change", RUN+="${pkgs.systemd}/bin/systemctl --no-block restart power-profile-auto.service"
+  '';
+
   services.logind.settings.Login.HandlePowerKey = "ignore";
 
   # systemd sleep configuration for suspend/hibernate
@@ -339,6 +366,9 @@ in
 
       # Log resume event
       ${pkgs.coreutils}/bin/echo "Display resume script executed at $(${pkgs.coreutils}/bin/date)" | ${pkgs.systemd}/bin/systemd-cat -t display-resume
+
+      # スリープ中に AC を抜き差しした場合に備えて電源プロファイルを判定し直す。
+      ${pkgs.systemd}/bin/systemctl --no-block restart power-profile-auto.service
     '';
   };
 
