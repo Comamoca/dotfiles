@@ -446,6 +446,12 @@ running daemon.
 - **Always target the `coding` daemon** (`emacsclient -s coding -e '...'`).
 - **Never evaluate expressions against the `main` daemon** — that is the user's
   primary session.
+- The `main` daemon's unit is **`emacs-main.service`** (hand-placed, not an
+  `emacs@` instance; see the comment above `emacs@coding` in `home.nix`).
+  **Never suggest `systemctl --user start|restart emacs@main`**: the template
+  instantiates it, it fights `emacs-main` over the `main` socket, and the loser
+  restart-loops forever (2026-12-17〜24). Restart main with
+  `systemctl --user restart emacs-main`.
 - Do **not** start a standalone `emacs` process for evaluation.
 - Do **not** leave application of changes to the user; apply them via
   `emacsclient` and verify the result.

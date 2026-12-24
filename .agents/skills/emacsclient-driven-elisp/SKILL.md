@@ -77,8 +77,8 @@ Currently running daemons:
 | Systemd Unit                      | Socket Name         | Purpose                                   |
 | --------------------------------- | ------------------- | ----------------------------------------- |
 | `emacs@coding.service`            | `coding`            | **Coding agent use only**                 |
-| `emacs@main.service`              | `main`              | User's primary session — **DO NOT TOUCH** |
-| `emacs@graphical-session.service` | `graphical/session` | GUI session — **DO NOT TOUCH**            |
+| `emacs@canary.service`            | `canary`            | Canary for config changes                 |
+| `emacs-main.service`              | `main`              | User's primary session — **DO NOT TOUCH** |
 
 - **Coding agents MUST target the `coding` daemon** using
   `emacsclient -s coding`.
@@ -86,6 +86,17 @@ Currently running daemons:
   `graphical/session`**.
 - If the `coding` daemon is not running, check with
   `systemctl --user status emacs@coding` — do not fall back to `main`.
+- The `main` daemon is **`emacs-main.service`**, a hand-placed unit outside
+  home-manager (see the comment above `emacs@coding` in `home.nix`). It is
+  deliberately _not_ an `emacs@` instance, so `sd-switch` does not restart it
+  together with `emacs@coding` / `emacs@canary` on `home-manager switch`.
+  **Never tell anyone to `systemctl --user start|restart emacs@main`.** The
+  `emacs@` template instantiates it anyway, and the two units then fight over
+  the `main` socket: the loser exits with `Emacs server named "main" already
+  running`, and `Restart=on-failure` reloads the whole init every ~15 s forever
+  (2026-12-17〜24: ~8 s CPU per attempt, and every attempt rewrote the shared
+  `/tmp/emacsd-main/transient/history.el`). To restart main after a switch, the
+  user runs `systemctl --user restart emacs-main`.
 
 ### Checking Running Daemons
 

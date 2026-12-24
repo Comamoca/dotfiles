@@ -90,9 +90,16 @@ Evidence files: `24-emacs-daemon.txt` in
   names the old hash until a switch. Comparing
   `grep ExecStart ~/.config/systemd/user/emacs@coding.service` with the
   generation's template is how you show that split honestly.
-- **`emacs@main` exists in `list-units`.** Reading it, restarting it or
-  evaluating against it is out of bounds for an agent (`AGENTS.md`); a drive that
-  needs `main` is a SKIP, not a workaround.
+- **The `main` daemon's unit is `emacs-main.service`** (hand-placed, outside
+  home-manager), not `emacs@main`. Reading it, restarting it or evaluating
+  against it is out of bounds for an agent (`AGENTS.md`); a drive that needs
+  `main` is a SKIP, not a workaround. If `emacs@main` shows up in
+  `list-units`, someone instantiated the template by hand: it and
+  `emacs-main` then fight over the `main` socket and the loser restart-loops
+  (`Unable to start daemon: Emacs server named "main" already running`,
+  2026-12-17〜24). Report it. Never stop the unit that holds the socket
+  (that kills the user's session); stopping the looping loser only ends the
+  restarts.
 - **`emacs@canary` is not `emacs@canary.service`'s only name.** The catalog may
   also list `emacs@graphical-session` in older docs (the `emacsclient-driven-elisp`
   skill documents it); on this machine `list-units 'emacs@*'` shows exactly
