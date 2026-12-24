@@ -97,3 +97,7 @@ config/maki/pack-lock.json.lock
 # config/niri は mkOutOfStoreSymlink でリポジトリ直結なので、DMS の cp は
 # 作業ツリーに落ちる。設定ではない生成物なので追跡しない。
 config/niri/config.kdl.backup*
+
+# ShojiWM: nixos-rebuild の activation (programs.shojiwm.initConfig) が
+# ストアの TypeScript パッケージへのリンクを毎回張り直す
+config/shojiwm/node_modules

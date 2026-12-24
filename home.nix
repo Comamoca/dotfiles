@@ -716,6 +716,14 @@ rec {
         source = (symlink /${dotfiles}/config/niri);
         recursive = true;
       };
+      # ShojiWM の TypeScript 設定 (shojiwm.nix 参照)。niri と同じく作業ツリーを
+      # 直接参照するので、編集は Super+Shift+R (ホットリロード) だけで反映される。
+      # node_modules/shoji_wm・package.json・tsconfig.json は nixos-rebuild の
+      # activation (programs.shojiwm.initConfig) が毎回作り直す。
+      ".config/shojiwm" = {
+        source = (symlink /${dotfiles}/config/shojiwm);
+        recursive = true;
+      };
       # eqsh (一時的に無効化)
       # ".local/share/equora" = {
       #   source = "${eqsh-src}";
@@ -1201,6 +1209,26 @@ rec {
     # spawn-at-startup "au" "run"
   };
 
+  # DMS は niri と ShojiWM の両方のセッションでシェルとして動かす
+  # (dms.service は graphical-session.target から起動される)。ShojiWM では
+  # config/shojiwm/src/index.tsx が DMS_FORCE_EXTWS=1 を systemd の環境に渡し、
+  # ext-workspace でワークスペースを表示させる (shojiwm.nix 参照)。
+
+  # ShojiWM セッション用の target (shojiwm.nix 参照)。ShojiWM の設定
+  # (config/shojiwm/src/index.tsx) が起動時に start し、セッションスクリプトが
+  # コンポジタの終了後に stop する。graphical-session.target は
+  # RefuseManualStart=yes なので直接は起動できず、BindsTo でぶら下げる
+  # (StopWhenUnneeded=yes なので、この target が止まれば一緒に止まる)。
+  systemd.user.targets.shojiwm-session = {
+    Unit = {
+      Description = "ShojiWM session";
+      Documentation = [ "https://github.com/bea4dev/ShojiWM" ];
+      BindsTo = [ "graphical-session.target" ];
+      Wants = [ "graphical-session-pre.target" ];
+      After = [ "graphical-session-pre.target" ];
+    };
+  };
+
   programs.nix-index = {
     enable = true;
     enableFishIntegration = true;
@@ -1489,6 +1517,9 @@ rec {
       Description = "niri-scratchpad daemon";
       After = [ "graphical-session.target" ];
       PartOf = [ "graphical-session.target" ];
+      # niri の IPC 専用。ShojiWM セッションでも graphical-session.target は
+      # 起動するので、niri のとき (NIRI_SOCKET が systemd の環境にあるとき) だけ動かす。
+      ConditionEnvironment = "NIRI_SOCKET";
       X-SwitchMethod = "keep-old";
     };
     Service = {

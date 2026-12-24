@@ -1880,6 +1880,7 @@
         "nur-packages": "nur-packages",
         "openclaw-workspace": "openclaw-workspace",
         "quickshell": "quickshell",
+        "shojiwm": "shojiwm",
         "sops-nix": "sops-nix",
         "treefmt-nix": "treefmt-nix_6",
         "worktrunk": "worktrunk",
@@ -1967,6 +1968,26 @@
       "original": {
         "owner": "oxalica",
         "repo": "rust-overlay",
+        "type": "github"
+      }
+    },
+    "shojiwm": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798029089,
+        "narHash": "sha256-UaetKhGK2Gsj9uz5rFu5sIy0PkMV68wVT6jnPVikY2o=",
+        "owner": "bea4dev",
+        "repo": "ShojiWM",
+        "rev": "2e04dd5d4abe0fb209cf4a32e93a3719947bd5d6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "bea4dev",
+        "repo": "ShojiWM",
         "type": "github"
       }
     },

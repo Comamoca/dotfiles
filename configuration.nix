@@ -25,6 +25,8 @@ in
     # Include the results of the hardware scan.
     ./hardware-configuration.nix
     # ./disko.nix
+    # ShojiWM セッション (niri と並ぶ別セッション。既定は niri のまま)。
+    ./shojiwm.nix
   ]
 
   ++ (with inputs.nixos-hardware.nixosModules; [

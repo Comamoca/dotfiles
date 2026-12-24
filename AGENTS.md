@@ -13,6 +13,10 @@ Cycle)
 ### Current Environment
 
 - **Desktop**: [niri](https://github.com/YaLTeR/niri) (Wayland compositor)
+- **Second session**: [ShojiWM](https://github.com/bea4dev/ShojiWM) with DMS
+  as the shell and niri-compatible key bindings / scrollable column tiling,
+  selectable in SDDM as "ShojiWM (systemd)". niri stays the default session.
+  See "ShojiWM セッション" below.
 - Hyprland and Sway are retired. Their configuration files have been deleted and
   neither compositor is enabled in the NixOS or home-manager configuration. Do
   not reintroduce them or assume either is available on this machine.
@@ -331,6 +335,79 @@ only from the `DSH_PERMISSION_MODE` environment variable in
 - `output` の scale / position は `niri msg --json outputs` で読める。ただし winit
   バックエンドは `transform` を反映しない（実測: `transform "90"` を書いても
   `Flipped180` のまま）ので、transform を観測値に使わない。
+
+### ShojiWM セッション
+
+- 構成: `shojiwm.nix`（`configuration.nix` から import）が上流の
+  `inputs.shojiwm.nixosModules.default`（`programs.shojiwm`）を読み込む。設定は
+  `config/shojiwm/`（`~/.config/shojiwm` へ out-of-store symlink、home.nix）。
+  上流の既定の設定（`packages/config`）をコピーして、出力・入力・キー・起動
+  プロセスをこのマシン向けに書き換えてある（`src/index.tsx` 冒頭のコメント）。
+  編集は `Super+Shift+R`（または `shoji_wm --reload`）で反映され、switch は不要。
+- シェルは niri と同じ DMS（`dms.service`、graphical-session.target から起動）。
+  shoji-bar-4 は 2026-12-24 にやめて flake input も外した。DMS は ShojiWM を
+  コンポジタとして認識しない（`CompositorService: No compositor detected`）ので、
+  `index.tsx` の `systemd-session` が `DMS_FORCE_EXTWS=1` を systemd の環境に渡し、
+  ext-workspace（`COMPOSITOR.workspace.configure`）でワークスペースを表示させる。
+  セッションスクリプトが終了時にこの変数も消す（niri では DMS は niri の IPC を使う）。
+- キーバインドは niri と同じ（`src/niri-binds.ts`、niri のアクション名ごとに
+  対応を書いてある）。タイルは niri 風の横スクロールで、カラムへの縦積み
+  （consume / expel、focus/move-window-up/down、高さの比率）は
+  `src/window-manager.ts` の "dotfiles: niri 風カラム" に足した（上流に無い）。
+  ワークスペースは最初からタイル（`Workspace.isTiled = true`、`Super+S` で
+  上流のフローティングモード）。ホットリロードは前の状態を引き継ぐので、
+  フローティングで保存されたワークスペースはフローティングのまま戻る。
+  上流の `window-manager.ts` を取り込み直すときは `dotfiles:` の箇所を移植する。
+- `Super+Shift+R`（リロード）と `Super+Shift+Q`（終了）は ShojiWM 本体が持つ
+  キーで上書きできない。niri の `Mod+Shift+R`（switch-preset-window-height）は
+  使えない。
+- 入力イベントの外（IPC、タイマー、`await` の後）からの `window.focus()` は、
+  ShojiWM のフォーカス横取り防止で拒否されることがある。ユーザーが選んだ窓には
+  `focusOnRequest()` を使う（`niri-binds.ts` の Mod+W）。
+- SDDM には「ShojiWM」（上流）と「ShojiWM (systemd)」（自前）の 2 つが出る。
+  **使うのは「ShojiWM (systemd)」**。上流のセッションは
+  `graphical-session.target` を起動も停止もしない。このマシンは `Linger=yes`
+  なので、停止しないと user manager に古い `WAYLAND_DISPLAY` が残る。
+- systemd 連携: `config/shojiwm/src/index.tsx` の `systemd-session` が
+  アクティベーション環境を渡してから `shojiwm-session.target`（home.nix、
+  `BindsTo=graphical-session.target`）を start する。セッションスクリプト
+  （`shojiwm.nix` の `shojiwm-systemd-session`）がコンポジタ終了後に target を
+  stop し、ShojiWM が publish した変数を unset する。
+- `niri-scratchpad-daemon.service` は `ConditionEnvironment=NIRI_SOCKET` で
+  niri 専用にしてある。graphical-session.target 配下に niri 専用ユニットを
+  足すときも同じ条件を付ける。
+- **エージェントのシェルから `shoji_wm` を素で起動しない**（`--help` も
+  コンポジタを起動する）。niri の上では入れ子（winit）で立ち上がり、実際の設定の
+  起動プロセスが走る。古いビルドはさらに systemd のアクティベーション環境を
+  入れ子の `WAYLAND_DISPLAY=wayland-2` / `XDG_CURRENT_DESKTOP=ShojiWM` で
+  上書きした（2026-12-23 実測、手で niri の値に戻した）。今のビルドは入れ子だと
+  `SHOJI_PUBLISH_ACTIVATION_ENV=off` を自分で入れて publish を止め、
+  `index.tsx` はこの値を見てセッション用のプロセス（target の start、
+  wlsunset）を起動しない。入れ子で試すときは次のように明示する。
+
+  ```sh
+  env -u SHOJIWM_SOCKET SHOJI_PUBLISH_ACTIVATION_ENV=off \
+    HOME=/tmp/shoji-nested XDG_CONFIG_HOME=$HOME/.config XDG_STATE_HOME=/tmp/shoji-nested/state \
+    timeout -s INT 20 shoji_wm --config ~/.config/shojiwm/src/index.tsx
+  ```
+
+  設定の読み込み失敗はログ（`$XDG_STATE_HOME/shoji_wm/logs/latest.log`）に
+  `failed to preload TypeScript config` として出る。終了後は
+  `/run/user/1000/{wayland-2,wayland-2.lock,shojiwm.wayland-2.sock,shojiwm-wayland-2.sock}`
+  が残ることがある。`fuser` で誰も使っていないことを確かめてから消す。
+  入れ子のときだけ IPC（`$XDG_RUNTIME_DIR/shojiwm-wayland-N.sock`、1 行 JSON）に
+  `debug.windows`（窓の rect）、`debug.action {name, args}`（HybridWindowManager
+  のメソッドを呼ぶ）、`debug.focus {appId}`（`focusOnRequest()`）が生える。
+  キーを送らずに `niri-binds.ts` の操作を検証できる。入れ子の窓は IPC からの
+  `focus()` が拒否されるので、先に `debug.focus` で全部の窓を「使った」扱いにする。
+  ホットリロード後の入れ子では、描画し直すまで窓が WM に戻らないことがある
+  （検証は入れ子を起動し直してから）。
+- 型検査: `node_modules/shoji_wm`（activation が張るストアへのリンク、gitignore 済み）
+  がある状態で、`tsc` を `jsx: react-jsx` / `jsxImportSource: shoji_wm` /
+  `lib: [ES2022, DOM]` で `src/index.tsx` に掛ける（`nix run nixpkgs#typescript`）。
+- 更新: 上流は 1 日に何度もコミットされる。`nix flake update shojiwm`
+  で意図して上げ、ShojiWM (systemd) セッションで確認する。ビルドは nixbuild.net
+  でも 30 分前後かかる（キャッシュなし、2026-12-23 実測）。
 
 ### Firefox enterprise policy（Browser Agent Bridge の自動無効化防止）
 

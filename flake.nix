@@ -121,6 +121,16 @@
       url = "github:atusy/kakehashi/v1.0.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # TypeScript(TSX) で設定する Wayland コンポジタ。niri と並ぶ別セッションとして
+    # shojiwm.nix から使う。上流は毎日のように動くので、更新は
+    # `nix flake update shojiwm` で意図して行い、ShojiWM セッションで
+    # 動作確認してから取り込む。NixOS モジュールはパッケージをシステムの pkgs で
+    # ビルドするため、follows は lock から余分な nixpkgs を外すためだけのもの。
+    shojiwm = {
+      url = "github:bea4dev/ShojiWM";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   nixConfig = {
