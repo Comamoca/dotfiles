@@ -3317,6 +3317,145 @@ An entry without a local checkout opens its first note file instead."
              (format-time-string "%Y-%m-%d %H:%M" (plist-get el :time))
              (plist-get el :slug)))))
 
+;; dashboard のセクション (Recent Projects / Agenda / Recent Files / Bookmarks) の
+;; 折り畳み。dashboard には無い機能なので overlay で本文を隠す。
+;; dashboard は表示のたびに作り直されるため、畳んだセクション名を覚えておき
+;; `dashboard-mode-hook' (描画の最後に走る) で畳み直す。
+(defvar my/dashboard-folded-sections nil
+  "Names of the dashboard sections that are currently folded.")
+
+(defun my/dashboard-section-at-line ()
+  "Return the section name if the current line is a section heading.
+The name stops before the colon because the shortcut hint after it is
+only there while the section has items."
+  (save-excursion
+    (beginning-of-line)
+    (when (and (eq (get-text-property (point) 'face) 'dashboard-heading)
+               (looking-at "[^:\n]+"))
+      (match-string-no-properties 0))))
+
+(defun my/dashboard-section-names ()
+  "Return the names of all sections in the current dashboard buffer."
+  (let (names)
+    (save-excursion
+      (goto-char (point-min))
+      (while (not (eobp))
+        (when-let* ((name (my/dashboard-section-at-line)))
+          (push name names))
+        (forward-line 1)))
+    (nreverse names)))
+
+(defun my/dashboard-goto-section-heading ()
+  "Move to the heading of the section around point and return its name.
+Return nil without moving when point is not in a section.  A section
+ends at the first blank line."
+  (let ((origin (point)) name)
+    (beginning-of-line)
+    (while (and (not (setq name (my/dashboard-section-at-line)))
+                (not (looking-at-p "[ \t]*$"))
+                (zerop (forward-line -1))))
+    (unless name (goto-char origin))
+    name))
+
+(defun my/dashboard-apply-folds ()
+  "Hide the body of every section in `my/dashboard-folded-sections'."
+  (add-to-invisibility-spec '(my/dashboard-fold . t))
+  (remove-overlays (point-min) (point-max) 'invisible 'my/dashboard-fold)
+  (save-excursion
+    (goto-char (point-min))
+    (while (not (eobp))
+      (when (member (my/dashboard-section-at-line) my/dashboard-folded-sections)
+        (let ((start (line-end-position)))
+          (while (and (zerop (forward-line 1))
+                      (not (looking-at-p "[ \t]*$"))))
+          (let ((ov (make-overlay start (max start (1- (point))))))
+            (overlay-put ov 'evaporate t)
+            (overlay-put ov 'invisible 'my/dashboard-fold))
+          (forward-line -1)))
+      (forward-line 1))))
+
+(defun my/dashboard-set-folds (names)
+  "Fold exactly the sections in NAMES."
+  (setq my/dashboard-folded-sections names)
+  (my/dashboard-apply-folds)
+  ;; Do not leave point inside a section that just disappeared.
+  (when (invisible-p (point))
+    (my/dashboard-goto-section-heading)))
+
+(defun my/dashboard-fold-section ()
+  "Fold the dashboard section around point."
+  (interactive)
+  (when-let* ((name (save-excursion (my/dashboard-goto-section-heading))))
+    (my/dashboard-set-folds
+     (cons name (remove name my/dashboard-folded-sections)))))
+
+(defun my/dashboard-unfold-section ()
+  "Unfold the dashboard section around point."
+  (interactive)
+  (when-let* ((name (save-excursion (my/dashboard-goto-section-heading))))
+    (my/dashboard-set-folds (remove name my/dashboard-folded-sections))))
+
+(defun my/dashboard-toggle-section ()
+  "Fold or unfold the dashboard section around point."
+  (interactive)
+  (if (member (save-excursion (my/dashboard-goto-section-heading))
+              my/dashboard-folded-sections)
+      (my/dashboard-unfold-section)
+    (my/dashboard-fold-section)))
+
+(defun my/dashboard-fold-all ()
+  "Fold every dashboard section."
+  (interactive)
+  (my/dashboard-set-folds (my/dashboard-section-names)))
+
+(defun my/dashboard-unfold-all ()
+  "Unfold every dashboard section."
+  (interactive)
+  (my/dashboard-set-folds nil))
+
+(defun my/dashboard-next-item (&optional arg)
+  "Move ARG items forward, skipping the ones in folded sections."
+  (interactive "p")
+  (let ((origin (point)) seen)
+    (widget-forward (or arg 1))
+    (while (and (invisible-p (point)) (not (memq (point) seen)))
+      (push (point) seen)
+      (widget-forward (if (< (or arg 1) 0) -1 1)))
+    (when (invisible-p (point)) (goto-char origin))))
+
+(defun my/dashboard-previous-item (&optional arg)
+  "Move ARG items backward, skipping the ones in folded sections."
+  (interactive "p")
+  (my/dashboard-next-item (- (or arg 1))))
+
+(defun my/dashboard-tab ()
+  "Toggle the section on a heading line, otherwise go to the next item."
+  (interactive)
+  (if (my/dashboard-section-at-line)
+      (my/dashboard-toggle-section)
+    (my/dashboard-next-item 1)))
+
+(defun my/dashboard-setup-folding ()
+  "Install the section folding keys and hooks for the dashboard."
+  (add-hook 'dashboard-mode-hook #'my/dashboard-apply-folds)
+  (define-key dashboard-mode-map [tab] #'my/dashboard-tab)
+  (define-key dashboard-mode-map (kbd "TAB") #'my/dashboard-tab)
+  (define-key dashboard-mode-map [backtab] #'my/dashboard-previous-item)
+  (with-eval-after-load 'evil
+    ;; normal ステートの TAB (C-i) は evil-jump-forward なので上書きが要る
+    (evil-define-key 'normal dashboard-mode-map
+      [tab] #'my/dashboard-tab
+      (kbd "TAB") #'my/dashboard-tab)
+    ;; za / zo / zc / zr (全部開く) / zm (全部畳む)
+    (add-to-list 'evil-fold-list
+                 '((dashboard-mode)
+                   :toggle my/dashboard-toggle-section
+                   :open my/dashboard-unfold-section
+                   :open-rec my/dashboard-unfold-section
+                   :close my/dashboard-fold-section
+                   :open-all my/dashboard-unfold-all
+                   :close-all my/dashboard-fold-all))))
+
 ;; dashboard: server-after-make-frame-hook から dashboard-refresh-buffer を
 ;; 呼ぶため、事前にロードが必要
 (leaf dashboard
@@ -3352,7 +3491,8 @@ An entry without a local checkout opens its first note file instead."
   ;; webp がアニメーション扱いでサイズ指定を無視されるのを防ぐ
   (advice-add 'dashboard--image-animated-p :override
 	      (lambda (path) (eq 'gif (image-type path))))
-  ;; RET: バナー画像上 → ランダム切替 / agenda項目 → ファイルを開く / それ以外 → evil標準動作
+  ;; RET: バナー画像上 → ランダム切替 / 見出し → 折り畳み / agenda項目 → ファイルを開く / それ以外 → evil標準動作
+  (my/dashboard-setup-folding)
   (with-eval-after-load 'evil
     (evil-define-key 'normal dashboard-mode-map (kbd "RET")
       (lambda ()
@@ -3360,6 +3500,8 @@ An entry without a local checkout opens its first note file instead."
         (cond
          ((my/dashboard-on-banner-p)
           (my/dashboard-randomize-banner))
+         ((my/dashboard-section-at-line)
+          (my/dashboard-toggle-section))
          ((get-text-property (point) 'dashboard-agenda-file)
           (let ((file (get-text-property (point) 'dashboard-agenda-file))
                 (loc (get-text-property (point) 'dashboard-agenda-loc)))
