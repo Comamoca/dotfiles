@@ -43,7 +43,9 @@ swap_pane_up    = "prefix+shift+k"
 swap_pane_right = "prefix+shift+l"
 
 # Splitting: tmux bind |/v split-window -h, bind -/j split-window -v
-split_vertical   = ["prefix+v", "prefix+|"]
+# 左右分割 (prefix+v / prefix+|) は列幅を均等に揃えるため、下の [[keys.command]] で
+# herdr-split-even.sh に割り当てる。組み込みの split_vertical は無効にする。
+split_vertical   = ""
 split_horizontal = "prefix+minus"
 
 # Tab navigation
@@ -80,6 +82,19 @@ navigate_workspace_up   = "k"
 navigate_workspace_down = "j"
 navigate_pane_left      = "h"
 navigate_pane_right     = "l"
+
+# ── 均等な左右分割 (Socket API: layout.set_split_ratio) ──
+[[keys.command]]
+key = "prefix+v"
+type = "shell"
+command = "bash ~/.ghq/github.com/Comamoca/dotfiles/bin/scripts/herdr-split-even.sh"
+description = "split vertical (even widths)"
+
+[[keys.command]]
+key = "prefix+|"
+type = "shell"
+command = "bash ~/.ghq/github.com/Comamoca/dotfiles/bin/scripts/herdr-split-even.sh"
+description = "split vertical (even widths)"
 
 # ── Tab move (Socket API: tab.move) ────────────────────
 [[keys.command]]
