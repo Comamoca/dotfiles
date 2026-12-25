@@ -77,6 +77,14 @@ const NESTED = (() => {
 // アクティベーション環境を publish するが、その完了と順序が保証されないので、
 // ここで渡してから target を start する (未設定の変数は渡さない)。
 // 停止はセッションスクリプト (shojiwm.nix の shojiwm-systemd-session) が行う。
+//
+// XDG_SESSION_ID / XDG_SESSION_PATH / XDG_SEAT / XDG_SEAT_PATH / XDG_VTNR /
+// XDG_SESSION_CLASS も渡す。niri-session は `systemctl --user import-environment`
+// でログインマネージャの環境を丸ごと取り込むので、user manager には前回の niri
+// セッションの XDG_SESSION_ID が残っている。これを更新しないと DMS が
+// loginctl.terminate で古いセッションを終了しに行き、ログアウトできない
+// (DMS の loginctl マネージャは起動時に XDG_SESSION_ID からセッションを
+// 解決する)。XDG_SESSION_PATH は SDDM が渡す DisplayManager のセッション ID。
 if (!NESTED) {
   COMPOSITOR.process.once("systemd-session", {
     command: [
@@ -84,7 +92,7 @@ if (!NESTED) {
       "-c",
       [
         "vars=",
-        "for v in WAYLAND_DISPLAY DISPLAY SHOJIWM_SOCKET XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE; do",
+        "for v in WAYLAND_DISPLAY DISPLAY SHOJIWM_SOCKET XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XDG_SESSION_ID XDG_SESSION_PATH XDG_SEAT XDG_SEAT_PATH XDG_VTNR XDG_SESSION_CLASS; do",
         '  if [ -n "$(printenv "$v")" ]; then vars="$vars $v"; fi',
         "done",
         // DMS_FORCE_EXTWS=1: DMS に ext-workspace でワークスペースを表示させる。
@@ -219,7 +227,19 @@ const WORKSPACE_IPC = createIpcServer();
 //   debug.action { name, args? }       -> HybridWindowManager[name](...args)
 //   debug.focus { appId }              -> その窓に focusOnRequest() (ユーザーが選んだ
 //                                         扱いにして、以後の focus() を通す)
+//   debug.summon { appId }             -> HybridWindowManager.summonWindow (scratchpad)
 if (NESTED) {
+  WORKSPACE_IPC.handle("debug.summon", (params) => {
+    const { appId } = params as { appId: string };
+    const window = HYBRID_WINDOW_MANAGER.listWindows().find(
+      (current) => current.appId() === appId,
+    );
+    if (window) {
+      HYBRID_WINDOW_MANAGER.summonWindow(window);
+      scheduleWorkspaceBroadcast();
+    }
+    return window !== undefined;
+  });
   WORKSPACE_IPC.handle("debug.focus", (params) => {
     const { appId } = params as { appId: string };
     const window = HYBRID_WINDOW_MANAGER.listWindows().find(
@@ -234,6 +254,8 @@ if (NESTED) {
       appId: window.appId(),
       title: window.title(),
       focused: window.isFocused(),
+      minimized: window.state[WINDOW_STATE_MINIMIZED](),
+      z: HYBRID_WINDOW_MANAGER.getWindowZIndex(window)(),
       rect: window.state[WINDOW_STATE_RECT](),
     })),
   );
@@ -628,11 +650,15 @@ COMPOSITOR.effect.layer = (layer) => {
   const namespace = layer.namespace();
   // Nothing is behind the wallpaper.
   // dotfiles: DMS の壁紙レイヤー (dms:wallpaper / dms:blurwallpaper) も除く。
+  // ninix-kagari (伺か) のキャラクター・バルーンは出力全体を覆う透明な
+  // レイヤーなので、背後をぼかすと全画面ぶんの blur が毎回走るうえ、
+  // 半透明の縁がにじむ。SSP と同じく素のまま重ねる。
   if (
     namespace === "shoji-bar-4-wallpaper" ||
     namespace === "no_blur" ||
     namespace === "dms:wallpaper" ||
-    namespace === "dms:blurwallpaper"
+    namespace === "dms:blurwallpaper" ||
+    namespace === "ninix-kagari"
   ) {
     return {};
   }

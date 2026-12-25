@@ -41,6 +41,16 @@ let
     "XDG_SESSION_TYPE"
     "DESKTOP_SESSION"
     "XDG_MENU_PREFIX"
+    # config/shojiwm/src/index.tsx の systemd-session が渡すセッションの識別子。
+    # 残すと次のセッションの DMS が前のセッションを loginctl で操作してしまう
+    # (shojiwm.nix のログアウトの項を参照)。XDG_SEAT_PATH は seat0 で変わらないが、
+    # XDG_SESSION_ID / XDG_SESSION_PATH / XDG_VTNR と一緒に消しておく。
+    "XDG_SESSION_ID"
+    "XDG_SESSION_PATH"
+    "XDG_SEAT"
+    "XDG_SEAT_PATH"
+    "XDG_VTNR"
+    "XDG_SESSION_CLASS"
     # config/shojiwm/src/index.tsx の COMPOSITOR.env.apply + publish が渡すもの。
     # niri セッションの systemd 環境には無いので、残さない。XCURSOR_THEME /
     # XCURSOR_SIZE は niri と同じ値なので消さない。
@@ -95,6 +105,9 @@ in
 
   programs.shojiwm = {
     enable = true;
+    # タブレット (zwp_tablet_v2) 対応のパッチを当てたパッケージ。
+    # 上流が対応したら pkgs/shojiwm を外して既定に戻す。
+    package = pkgs.callPackage ./pkgs/shojiwm { inherit inputs; };
     # capSysNice / portal.enable / portal.gtkFallback は既定 (true) のまま。
     initConfig = {
       enable = true;
