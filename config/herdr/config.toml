@@ -142,6 +142,17 @@ type = "shell"
 command = "\"${HERDR_BIN_PATH:-herdr}\" plugin pane open --plugin transcripts --entrypoint picker"
 description = "Search session transcripts"
 
+# prefix+t: フローティングターミナル (session-modal popup)
+# タブのレイアウトを変えずに、フォーカス中のペインの cwd で shell を popup 起動する。
+# popup は Esc を含む全入力を受け取るので、shell を exit すると閉じる。
+[[keys.command]]
+key = "prefix+t"
+type = "popup"
+command = "exec \"${SHELL:-sh}\""
+description = "open scratch terminal"
+width = "80%"
+height = "80%"
+
 # ── UI ─────────────────────────────────────────────────
 [ui]
 # tmux: set -g mouse on

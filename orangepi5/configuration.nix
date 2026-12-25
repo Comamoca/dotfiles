@@ -3,10 +3,12 @@
   pkgs,
   lib,
   modulesPath,
+  inputs,
   ...
 }:
 
 let
+  llm-agents = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system};
   hostname = "orangepi5";
 
   # ルートパーティションの UUID。イメージを焼き直しても
@@ -45,6 +47,26 @@ let
   # secrets/orangepi5/tailscale.yaml がまだ無い間は自動ログインを有効化せず、
   # ファイルを置いて deploy したときだけ authKeyFile を設定する。
   haveTailscaleAuthKey = builtins.pathExists ../secrets/orangepi5/tailscale.yaml;
+
+  # glanty-agent の環境変数 (OPENAI_API_KEY など) を dotenv 形式で 1 つの secret に入れる。
+  # secrets/orangepi5/glanty.yaml がまだ無い間は何も配らない。
+  haveGlantyEnv = builtins.pathExists ../secrets/orangepi5/glanty.yaml;
+
+  # glanty_connectors の設定。秘密は書かず、環境変数名 (*_env) だけを持つので store に置いてよい。
+  # 値は glanty-env (sops) から渡る。GLANTY_CONNECTORS_CONFIG で glanty-telegram と
+  # glanty-watch の両方に渡し、同じ設定を見る。
+  # "gws": true は Google の読み取りツール (calendar_events, tasks_list) を出す。認証は gws 側。
+  # control は Spotify の再生操作ツールを出す (音量の上限つき)。外すと読み取りだけになる。
+  glantyConnectors = pkgs.writeText "glanty-connectors.json" (builtins.toJSON {
+    gws = true;
+    spotify = {
+      client_id_env = "SPOTIFY_CLIENT_ID";
+      client_secret_env = "SPOTIFY_CLIENT_SECRET";
+      refresh_token_env = "SPOTIFY_REFRESH_TOKEN";
+      control.max_volume = 60;
+    };
+    sources = [ { type = "spotify"; } ];
+  });
 in
 {
   nixpkgs.hostPlatform = "aarch64-linux";
@@ -60,6 +82,12 @@ in
     ./cliproxyapi.nix
     # OmniRoute (rootless docker, port 20128)。
     ./omniroute.nix
+    # glanty 用 VM サンドボックス (microvm.nix)。
+    ./microvm.nix
+    # Playwright MCP + headless Chromium (AI agent 向けブラウザ, port 8931)。
+    ./browser.nix
+    # X の Web Push 通知で @Comamoca_ を監視 (angelic-angel + tweet-sink)。
+    ./angelic-angel.nix
   ];
 
   # RK3588S は mainline Linux で動く。ベンダーカーネル (6.1) ではなく
@@ -132,12 +160,15 @@ in
     vim
     networkmanager
     gh
-    opencode
+    llm-agents.opencode
+    llm-agents.fx
     btop
     pciutils
     usbutils
     i2c-tools
     nvme-cli
+    gws
+    python315
   ];
 
   services.openssh = {
@@ -181,6 +212,123 @@ in
     key = "TAILSCALE_AUTH_KEY";
   };
 
+  # glanty-agent 用の env ファイル。実機の SSH ホスト鍵で復号され、/run/secrets/glanty-env
+  # に coma だけが読める形で置かれる。Nix store には平文が現れない。
+  # 使い方: set -a; . /run/secrets/glanty-env; set +a; glanty-agent
+  # 中身は secrets/orangepi5/glanty.yaml の GLANTY_ENV キー (dotenv の複数行文字列)。
+  #
+  # glanty_connectors (watcher) の認証情報。名前は .glanty/connectors.json の *_env が指す。
+  # `sops secrets/orangepi5/glanty.yaml` で GLANTY_ENV に次を足す (値は未設定のプレースホルダ):
+  #   GITHUB_TOKEN=            # gh auth token の値 (notifications か repo スコープのクラシックトークン)
+  #   REMO_TOKEN=              # home.nature.global で発行した Nature Remo の個人トークン
+  #   GOOGLE_CLIENT_ID=        # Google Cloud の OAuth クライアント (Calendar / Tasks の readonly)
+  #   GOOGLE_CLIENT_SECRET=
+  #   GOOGLE_REFRESH_TOKEN=    # 一度だけ同意して取得
+  #   SPOTIFY_CLIENT_ID=       # scope: user-read-recently-played
+  #   SPOTIFY_CLIENT_SECRET=
+  #   SPOTIFY_REFRESH_TOKEN=
+  # Nitter は秘密なし (connectors.json にインスタンス URL)。Money Forward は CSV か MCP の Cookie
+  # (MONEY_FORWARD_COOKIE) で、どちらも別経路。
+  # 起動: GLANTY_TASK=watch GLANTY_WATCH=1 (GLANTY_SCHEDULE_ENV_FILE 経由でこの env を継承する)。
+  sops.secrets."glanty-env" = lib.mkIf haveGlantyEnv {
+    sopsFile = ../secrets/orangepi5/glanty.yaml;
+    key = "GLANTY_ENV";
+    owner = "coma";
+    mode = "0400";
+    # env が更新されたら Telegram ボットを再起動して取り込む
+    restartUnits = [ "glanty-telegram.service" "glanty-sandbox-prepare.service" ];
+  };
+
+  # glanty-agent の Telegram ボット。バイナリは glanty の flake が deploy-rs の user profile
+  # (`deploy .#orangepi5` を glanty 側で実行) として coma の下に配るので、ここでは参照するだけ。
+  # glanty を更新した後は `sudo systemctl restart glanty-telegram` で取り込む。
+  # secret が無いか、profile がまだ配られていない間は起動をスキップする。
+  systemd.services.glanty-telegram = lib.mkIf haveGlantyEnv (
+    let
+      home = config.users.users.coma.home;
+      glantyProfile = "${home}/.local/state/nix/profiles/glanty";
+    in
+    {
+      description = "glanty-agent Telegram frontend";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network-online.target" "microvm@sandbox.service" ];
+      wants = [ "network-online.target" "microvm@sandbox.service" ];
+      unitConfig.ConditionPathExists = "${glantyProfile}/bin/glanty-telegram";
+      serviceConfig = {
+        Type = "simple";
+        User = "coma";
+        # systemd (root) が読むので、secret の 0400 coma でも問題ない。
+        EnvironmentFile = config.sops.secrets."glanty-env".path;
+        ExecStart = "${glantyProfile}/bin/glanty-telegram";
+        # 会話履歴 (GLANTY_HISTORY_DIR) と同じ場所。ツールの相対パスはここが基準になる。
+        WorkingDirectory = "${home}/.local/share/glanty";
+        Environment = [
+          # run_shell は microvm サンドボックス (orangepi5/microvm.nix) の中で実行する。
+          "GLANTY_SHELL_WRAPPER=/run/current-system/sw/bin/glanty-sandbox-sh"
+          # schedule_task で登録するタイマーが起動する実行ファイル。
+          "GLANTY_AGENT_BIN=${glantyProfile}/bin/glanty-agent"
+          # 登録した実行が読む env ファイル (API キー、Telegram トークン)。
+          "GLANTY_SCHEDULE_ENV_FILE=${config.sops.secrets."glanty-env".path}"
+          # current_info などコネクタのツールを出す。スナップショットは watch が書く。
+          "GLANTY_CONNECTORS_CONFIG=${glantyConnectors}"
+        ];
+        Restart = "on-failure";
+        RestartSec = 10;
+        # エージェントは run_shell でコマンドを実行する。coma は sudo がパスワード不要なので、
+        # setuid による昇格を止めて root 相当にならないようにする。
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+      };
+    }
+  );
+
+  # コネクタを 5 分ごとに読み、結果を $GLANTY_HISTORY_DIR/watch/snapshot.json に書く。
+  # エージェント (current_info ツール) は必要になったらそれを読む。新着がなければモデルは呼ばれない。
+  # 作業ディレクトリは glanty-telegram と同じなので、履歴の置き場所 (.glanty) も同じになる。
+  # 新着があれば、その回はモデルが起こされて動く (GLANTY_NOTIFY=result で Telegram に結果を送る)。
+  systemd.services.glanty-watch = lib.mkIf haveGlantyEnv (
+    let
+      home = config.users.users.coma.home;
+      glantyProfile = "${home}/.local/state/nix/profiles/glanty";
+    in
+    {
+      description = "glanty watcher (connectors snapshot)";
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      unitConfig.ConditionPathExists = "${glantyProfile}/bin/glanty-agent";
+      serviceConfig = {
+        Type = "oneshot";
+        User = "coma";
+        EnvironmentFile = config.sops.secrets."glanty-env".path;
+        ExecStart = "${glantyProfile}/bin/glanty-agent";
+        WorkingDirectory = "${home}/.local/share/glanty";
+        TimeoutStartSec = 600;
+        Environment = [
+          "GLANTY_TASK=watch"
+          "GLANTY_WATCH=1"
+          "GLANTY_NOTIFY=result"
+          "GLANTY_CONNECTORS_CONFIG=${glantyConnectors}"
+          "GLANTY_SHELL_WRAPPER=/run/current-system/sw/bin/glanty-sandbox-sh"
+          "GLANTY_SCHEDULE_ENV_FILE=${config.sops.secrets."glanty-env".path}"
+          # token_command や gws を sh -c で探せるように。
+          "PATH=/run/current-system/sw/bin"
+        ];
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+      };
+    }
+  );
+
+  systemd.timers.glanty-watch = lib.mkIf haveGlantyEnv {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "*:0/5";
+      # 前の実行が長引いても重ならない (oneshot は実行中なら再起動されない)。
+      Persistent = false;
+      Unit = "glanty-watch.service";
+    };
+  };
+
   # CLIProxyAPI 向け secret。トークン類は systemd の EnvironmentFile
   # (air-gap な store path ではなく sops テンプレートが生成する /run 配下の
   # ファイル) に落ちるので、Nix store に平文が現れない。
@@ -210,6 +358,49 @@ in
       OPENCODE_GO_API_KEY=${config.sops.placeholder."opencode-go-api-key"}
     '';
   };
+
+  # Google Workspace CLI (gws)。ホストと同じ OAuth クライアントと refresh token を
+  # sops で共有する。gws の資格情報は 2 系統あり、
+  #   1. ~/.config/gws/credentials.enc (AES-256-GCM。鍵は .encryption_key か
+  #      そのマシンの keyring にあり、他ホストへは暗号文ごと持って行けない)
+  #   2. ~/.config/gws/credentials.json (平文 authorized_user)
+  # 2 は 1 より優先度が低いが、1 はマシン固有鍵で暗号化されているため移植できない。
+  # よって 2 を sops から配置する。refresh token からアクセストークンは都度
+  # 発行され、token_cache.json と .encryption_key は初回 API 呼び出しで gws が
+  # 自動生成するので配らない。client_secret.json も不要 (client_id と
+  # client_secret は credentials.json に含まれる)。
+  # 値はホストの `gws auth export --unmasked` の出力をそのまま持っている。
+  sops.secrets."gws-client-id" = {
+    sopsFile = ../secrets/orangepi5/gws.yaml;
+  };
+  sops.secrets."gws-client-secret" = {
+    sopsFile = ../secrets/orangepi5/gws.yaml;
+  };
+  sops.secrets."gws-refresh-token" = {
+    sopsFile = ../secrets/orangepi5/gws.yaml;
+  };
+
+  # type は authorized_user 固定。JSON は gws が読む平文形式そのもの。
+  # 0400 にしておく (gws は読み取りしかしない。auth logout はディレクトリの
+  # 書き込み権限で削除するので 0400 でも消せる)。
+  sops.templates."gws-credentials.json" = {
+    path = "/home/coma/.config/gws/credentials.json";
+    owner = "coma";
+    mode = "0400";
+    content = builtins.toJSON {
+      type = "authorized_user";
+      client_id = config.sops.placeholder."gws-client-id";
+      client_secret = config.sops.placeholder."gws-client-secret";
+      refresh_token = config.sops.placeholder."gws-refresh-token";
+    };
+  };
+
+  # gws は token_cache.json / .encryption_key / cache/ を同じディレクトリへ書く。
+  # coma 所有で先に作っておく (sops テンプレートは親ディレクトリの所有権まで
+  # 面倒を見ないため、root 所有 0755 になると初回 API 呼び出しが失敗する)。
+  systemd.tmpfiles.rules = [
+    "d /home/coma/.config/gws 0700 coma users -"
+  ];
 
   systemd.services.cloudflared-tunnel = {
     description = "Cloudflare Tunnel for orangepi5.comamoca.dev";
