@@ -938,6 +938,145 @@ file so dashboards are up to date on every project switch."
         (org-agenda nil "a")
       (message "Not in a project"))))
 
+;; ================================================
+;; Project index - 直近で触れた順のプロジェクト一覧
+;; org/projects.org の動的ブロック `project-index' として描画する。
+;; 名前を om-dash- で始めないのは、非同期更新の子プロセスがこの init を
+;; 読まず、ブロックを描画できないため (ローカルの stat だけなので同期で足りる)
+;; ================================================
+
+(defvar my/project-index-file
+  (expand-file-name "~/.ghq/github.com/Comamoca/org/projects.org")
+  "Org file that holds the `project-index' dynamic block.")
+
+(defvar my/project-index-repos-dir
+  (expand-file-name "~/.ghq/github.com")
+  "Directory with <owner>/<repo> checkouts listed in the project index.")
+
+(defvar my/project-index-limit 30
+  "Default number of projects shown by the `project-index' block.")
+
+(defun my/project-index--latest (files)
+  "Return the newest modification time among FILES as a float, or 0.0."
+  (apply #'max 0.0
+         (mapcar (lambda (file)
+                   (if-let* ((attrs (file-attributes file)))
+                       (float-time (file-attribute-modification-time attrs))
+                     0.0))
+                 files)))
+
+(defun my/project-index--repo-time (root)
+  "Return when the git repository at ROOT was last touched.
+Looks at the index and the HEAD reflog, including those of every linked
+worktree, so work done in a worktree counts for its main repository."
+  (let* ((git-dir (expand-file-name ".git" root))
+         (worktrees (expand-file-name "worktrees" git-dir)))
+    (my/project-index--latest
+     (mapcan (lambda (dir)
+               (list (expand-file-name "index" dir)
+                     (expand-file-name "logs/HEAD" dir)))
+             (cons git-dir
+                   (when (file-directory-p worktrees)
+                     (directory-files worktrees t "\\`[^.]")))))))
+
+(defun my/project-index--repos ()
+  "Return an alist of (\"owner/repo\" . ROOT) for every main checkout.
+Linked worktrees have a `.git' file instead of a directory and are
+skipped here; `my/project-index--repo-time' accounts for them."
+  (let (repos)
+    (dolist (owner (directory-files my/project-index-repos-dir t "\\`[^.]"))
+      (when (file-directory-p owner)
+        (dolist (root (directory-files owner t "\\`[^.]"))
+          (when (file-directory-p (expand-file-name ".git" root))
+            (push (cons (file-relative-name root my/project-index-repos-dir)
+                        root)
+                  repos)))))
+    repos))
+
+(defun my/project-index--file-slug (file)
+  "Return the \"owner/repo\" slug spelled by the path of note FILE."
+  (file-name-sans-extension (file-relative-name file my/project-notes-dir)))
+
+(defun my/project-index-entries ()
+  "Return the projects as plists, most recently touched first.
+Each plist has :slug, :time, :root and :notes.  The time is the newer
+of the last git activity and the last change to the project's notes.
+A <repo>-dash.org note is listed under <repo> when that project exists,
+unless <repo>-dash is itself a repository (e.g. gavv/om-dash)."
+  (let* ((repos (my/project-index--repos))
+         (files (my/project-org-files))
+         (file-slugs (mapcar #'my/project-index--file-slug files))
+         (projects (make-hash-table :test #'equal))
+         entries)
+    (dolist (repo repos)
+      (puthash (car repo) nil projects))
+    (dolist (file files)
+      (let* ((slug (my/project-index--file-slug file))
+             (base (string-remove-suffix "-dash" slug)))
+        (push file
+              (gethash (if (and (not (assoc slug repos))
+                                (or (assoc base repos)
+                                    (member base file-slugs)))
+                           base
+                         slug)
+                       projects))))
+    (maphash
+     (lambda (slug notes)
+       (let ((root (cdr (assoc slug repos))))
+         (push (list :slug slug
+                     :root root
+                     :notes (sort notes #'string<)
+                     :time (max (if root (my/project-index--repo-time root) 0.0)
+                                (my/project-index--latest notes)))
+               entries)))
+     projects)
+    (sort entries (lambda (a b)
+                    (> (plist-get a :time) (plist-get b :time))))))
+
+(defun org-dblock-write:project-index (params)
+  "Write a table of projects, most recently touched first.
+PARAMS accepts :limit, the number of projects to show."
+  (insert "| 最終更新 | プロジェクト | ノート |\n|-\n")
+  (dolist (entry (seq-take (my/project-index-entries)
+                           (or (plist-get params :limit)
+                               my/project-index-limit)))
+    (let ((slug (plist-get entry :slug))
+          (root (plist-get entry :root)))
+      (insert (format "| %s | %s | %s |\n"
+                      (format-time-string "%Y-%m-%d %H:%M"
+                                          (plist-get entry :time))
+                      (if root
+                          (org-link-make-string
+                           (concat "file:" (abbreviate-file-name root)) slug)
+                        slug)
+                      (mapconcat
+                       (lambda (file)
+                         (org-link-make-string
+                          (concat "file:" (abbreviate-file-name file))
+                          (file-name-nondirectory file)))
+                       (plist-get entry :notes) " ")))))
+  (delete-char -1)
+  (org-table-align))
+
+(defun my/open-project-index ()
+  "Open the project index and refresh it.
+Adds the `project-index' block when the file does not have one yet.
+The result is saved only if the buffer had no unsaved edits."
+  (interactive)
+  (find-file my/project-index-file)
+  (let ((had-edits (buffer-modified-p))
+        (case-fold-search t))
+    (widen)
+    (goto-char (point-min))
+    (unless (re-search-forward "^#\\+begin:[ \t]+project-index\\b" nil t)
+      (goto-char (point-max))
+      (unless (bolp) (insert "\n"))
+      (insert "\n#+BEGIN: project-index\n#+END:\n")
+      (forward-line -2))
+    (beginning-of-line)
+    (org-update-dblock)
+    (unless had-edits (save-buffer))))
+
 ;; Add capture template for project entries
 (with-eval-after-load 'org-capture
   (add-to-list 'org-capture-templates
@@ -950,6 +1089,7 @@ file so dashboards are up to date on every project switch."
 (global-set-key (kbd "C-c n p") #'my/open-project-notes)
 (global-set-key (kbd "C-c n t") #'my/capture-project-todo)
 (global-set-key (kbd "C-c n a") #'my/project-notes-agenda)
+(global-set-key (kbd "C-c n l") #'my/open-project-index)
 (evil-define-key 'normal 'global (kbd "SPC n") #'my/open-project-notes)
 
 (leaf ddskk
