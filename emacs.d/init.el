@@ -3177,6 +3177,27 @@ under `my/project-notes-dir' without touching the global agenda."
   (let ((org-agenda-files (or (my/project-org-files) org-agenda-files)))
     (apply fn args)))
 
+(defun my/project-index-visit (entry)
+  "Switch to the project of ENTRY, like \\[projectile-persp-switch-project].
+An entry without a local checkout opens its first note file instead."
+  (if-let* ((root (plist-get entry :root)))
+      (projectile-persp-switch-project (file-name-as-directory root))
+    (find-file (car (plist-get entry :notes)))))
+
+(defun my/dashboard-insert-project-index (list-size)
+  "Insert the LIST-SIZE most recently touched projects into the dashboard."
+  (let ((entries (seq-take (my/project-index-entries) list-size)))
+    (dashboard-insert-section
+     "Recent Projects:"
+     entries
+     list-size
+     'project-index
+     (dashboard-get-shortcut 'project-index)
+     (lambda (&rest _) (my/project-index-visit el))
+     (format "%s  %s"
+             (format-time-string "%Y-%m-%d %H:%M" (plist-get el :time))
+             (plist-get el :slug)))))
+
 ;; dashboard: server-after-make-frame-hook から dashboard-refresh-buffer を
 ;; 呼ぶため、事前にロードが必要
 (leaf dashboard
@@ -3187,8 +3208,13 @@ under `my/project-notes-dir' without touching the global agenda."
   (my/dashboard-update-banner-title)
   ;; ウェルカムメッセージ（フッター）
   (setq dashboard-footer-messages my/dashboard-welcome-messages)
+  ;; Projects セクション: 直近で触れた順のプロジェクト (C-c n l の一覧と同じデータ)
+  (add-to-list 'dashboard-item-generators
+               '(project-index . my/dashboard-insert-project-index))
+  (add-to-list 'dashboard-item-shortcuts '(project-index . "p"))
   ;; Agenda セクション: org/project 以下の org ファイルの TODO を表示する
-  (setq dashboard-items '((agenda . 10)
+  (setq dashboard-items '((project-index . 10)
+                          (agenda . 10)
                           (recents . 5)
                           (bookmarks . 5)))
   ;; 日付の付いていない TODO も拾うため時刻フィルタではなく TODO フィルタを使う
@@ -3293,7 +3319,13 @@ would freeze the freshly displayed frame for several seconds."
           (setq dashboard-startup-banner img))
         (my/dashboard-update-banner-title)
         ;; agenda を外して即座に描画（フレームをブロックしない）
-        (let ((dashboard-items (remove '(agenda . 10) dashboard-items)))
+        ;; warm-up 前は全リポジトリの stat が遅いので Projects も後回しにする
+        (let ((dashboard-items
+               (seq-remove (lambda (item)
+                             (or (eq (car item) 'agenda)
+                                 (and (eq (car item) 'project-index)
+                                      (not my/dashboard-agenda-warmed))))
+                           dashboard-items)))
           (dashboard-refresh-buffer))
         ;; アイドル時に agenda 込みで再構築
         (when (timerp my/dashboard-agenda-idle-timer)
@@ -3316,6 +3348,8 @@ milliseconds instead of seconds."
                                (* 128 1024 1024)))
         (dashboard-agenda-release-buffers nil))
     (dashboard-get-agenda))
+  ;; Projects セクションが stat するファイルをカーネルのキャッシュに載せておく
+  (my/project-index-entries)
   (setq my/dashboard-agenda-warmed t))
 
 ;; デーモン起動直後（ユーザーが最初のフレームを開く前）に agenda 解析を
