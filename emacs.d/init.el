@@ -578,31 +578,69 @@ Guards against a hung `gh' call leaving the buffer state stuck.")
 
 (defun my/om-dash-async--collect-blocks ()
   "Return a list of om-dash dynamic blocks in the current buffer.
-Each entry is a plist with :marker, :name, :text and :level.  :level is
+Each entry is a plist with :marker, :text and :level.  :level is
 resolved here, in the real buffer, because `om-dash--choose-level' needs
 the surrounding outline that the child process does not have."
   (let (blocks)
     (save-excursion
       (goto-char (point-min))
       (while (re-search-forward org-dblock-start-re nil t)
-        (let ((elem (org-element-at-point)))
-          (when (my/om-dash-async--dynamic-block-p elem)
-            (let ((begin (org-element-property :begin elem))
-                  (end (org-element-property :end elem)))
-              (push (list :marker (copy-marker begin)
-                          :name (org-element-property :block-name elem)
-                          :text (buffer-substring-no-properties begin end)
-                          :level (save-excursion
-                                   (goto-char begin)
-                                   (om-dash--choose-level)))
-                    blocks))))))
+        (beginning-of-line)
+        (when-let* ((bounds (my/om-dash-async--block-bounds)))
+          (push (list :marker (copy-marker (car bounds))
+                      :text (buffer-substring-no-properties
+                             (car bounds) (cdr bounds))
+                      :level (my/om-dash-async--block-level))
+                blocks))
+        (forward-line 1)))
     (nreverse blocks)))
 
-(defun my/om-dash-async--dynamic-block-p (elem)
-  "Return non-nil if ELEM is an om-dash dynamic block."
-  (and (eq (org-element-type elem) 'dynamic-block)
-       (let ((name (org-element-property :block-name elem)))
-         (and name (string-prefix-p "om-dash-" name)))))
+(defun my/om-dash-async--block-bounds ()
+  "Return (BEGIN . END) of the om-dash block starting on the current line.
+Return nil when there is none, when it is unterminated, or when it is
+only quoted inside a source or example block.
+This matches text instead of using `org-element-at-point': a rendered
+block contains a heading, and org-element ends the section there, so it
+parses the #+BEGIN: line as a plain paragraph."
+  (save-excursion
+    (beginning-of-line)
+    (when (and (looking-at org-dblock-start-re)
+               (string-prefix-p "om-dash-" (match-string-no-properties 1))
+               (not (org-in-block-p '("src" "example" "export" "comment"))))
+      (let ((begin (point))
+            (next (save-excursion
+                    (end-of-line)
+                    (and (re-search-forward org-dblock-start-re nil t)
+                         (match-beginning 0)))))
+        (when (re-search-forward org-dblock-end-re next t)
+          (goto-char (match-beginning 0))
+          (cons begin (line-end-position)))))))
+
+(defun my/om-dash-async--block-level ()
+  "Return the heading level for the block starting on the current line.
+A rendered block keeps its level.  `om-dash--choose-level' skips
+invisible headings, so its answer would depend on what is folded."
+  (save-excursion
+    (forward-line 1)
+    (if (looking-at org-outline-regexp-bol)
+        (org-outline-level)
+      (forward-line -1)
+      (om-dash--choose-level))))
+
+(defun my/om-dash-async--directory ()
+  "Return the directory the om-dash commands of this buffer should run in.
+`gh' falls back to the repository of its working directory when a block
+says :repo \"\".  A note visited directly would then query the org
+repository, so use the checkout of the note's own project instead."
+  (let ((checkout (and buffer-file-name
+                       (file-equal-p default-directory
+                                     (file-name-directory buffer-file-name))
+                       (expand-file-name
+                        (my/project-index--file-slug buffer-file-name)
+                        my/project-index-repos-dir))))
+    (if (and checkout (file-directory-p checkout))
+        (file-name-as-directory checkout)
+      default-directory)))
 
 (defun my/om-dash-async--child-form (blocks)
   "Build the lambda evaluated in the child process to render BLOCKS.
@@ -619,7 +657,7 @@ yields nil, so one broken block cannot discard the whole refresh."
         (shell-file-name-var (async-inject-variables "\\`shell-file-name\\'"))
         (shell-command-switch-var
          (async-inject-variables "\\`shell-command-switch\\'"))
-        (default-dir default-directory))
+        (default-dir (my/om-dash-async--directory)))
     `(lambda ()
        ,load-path-var
        ;; Child processes are short lived; JIT native compilation would
@@ -636,6 +674,14 @@ yields nil, so one broken block cannot discard the whole refresh."
        ,exec-path-var
        ,shell-file-name-var
        ,shell-command-switch-var
+       ;; `gh ... | jq ...' hides a failing gh behind jq's exit status, and
+       ;; the block would be overwritten with an incomplete table.
+       (when-let* ((bash (executable-find "bash")))
+         (setq shell-file-name bash)
+         (advice-add 'om-dash--shell-run :filter-args
+                     (lambda (args)
+                       (cons (concat "set -o pipefail; " (car args))
+                             (cdr args)))))
        (let ((default-directory ,default-dir))
          (mapcar
           (lambda (job)
@@ -721,32 +767,105 @@ later block's marker onto the freshly inserted text."
           (let ((inhibit-read-only t)
                 (blocks (reverse blocks))
                 (results (reverse results)))
-            (save-excursion
-              (while (and blocks results)
-                (my/om-dash-async--replace-block (pop blocks) (pop results)))))))
+            (my/org-keep-folds
+             (lambda ()
+               (save-excursion
+                 (while (and blocks results)
+                   (my/om-dash-async--replace-block
+                    (pop blocks) (pop results)))))))))
     (my/om-dash-async--cleanup buf)))
 
 (defun my/om-dash-async--replace-block (block result)
   "Replace BLOCK with RESULT if BLOCK is still untouched in the buffer."
-  (let ((marker (plist-get block :marker)))
-    (when (and (stringp result) (marker-buffer marker))
+  (let ((marker (plist-get block :marker))
+        (text (plist-get block :text)))
+    ;; An unchanged result must not mark the buffer as modified.
+    (when (and (stringp result)
+               (marker-buffer marker)
+               (not (string-equal text result)))
       (goto-char marker)
-      (let ((elem (org-element-at-point)))
-        (when (my/om-dash-async--dynamic-block-p elem)
-          (let ((begin (org-element-property :begin elem))
-                (end (org-element-property :end elem)))
-            ;; Only touch the block if it is byte-for-byte what we rendered
-            ;; from, so a concurrent edit is never clobbered.
-            (when (string-equal (plist-get block :text)
-                                (buffer-substring-no-properties begin end))
-              (delete-region begin end)
-              (goto-char begin)
-              (insert result))))))))
+      (when-let* ((bounds (my/om-dash-async--block-bounds)))
+        ;; Only touch the block if it is byte-for-byte what we rendered
+        ;; from, so a concurrent edit is never clobbered.
+        (when (string-equal text (buffer-substring-no-properties
+                                  (car bounds) (cdr bounds)))
+          ;; Edits only what differs, so point stays where the user left it.
+          (replace-region-contents (car bounds) (cdr bounds) result 0.5))))))
+
+;; 動的ブロックの更新は中身を消して書き直すため、畳んでいた見出しが開いて
+;; しまう。更新の前後で見出しの折り畳みを記録・復元する。
+(defun my/org-map-heading-keys (fn)
+  "Call FN at each heading with a key that survives a block update.
+The key is the title without its TODO keyword (om-dash flips TODO and
+DONE) plus a counter that tells equal titles apart."
+  (let ((seen (make-hash-table :test #'equal)))
+    (save-excursion
+      (goto-char (point-min))
+      (while (re-search-forward org-outline-regexp-bol nil t)
+        (beginning-of-line)
+        (let ((title (substring-no-properties
+                      (or (org-get-heading t t t t) ""))))
+          (save-excursion
+            (funcall fn (cons title (cl-incf (gethash title seen 0))))))
+        (end-of-line)))))
+
+(defun my/org-fold-state-at-heading ()
+  "Return how the visible heading at point is folded.
+The value is `subtree', `entry' (child headings still show) or nil."
+  (when (and (not (org-invisible-p (point)))
+             (org-fold-folded-p (line-end-position)))
+    (let ((level (org-outline-level)))
+      (if (and (outline-next-heading)
+               (> (org-outline-level) level)
+               (not (org-invisible-p (point))))
+          'entry
+        'subtree))))
+
+(defun my/org-keep-folds (fn &rest args)
+  "Apply FN to ARGS, then fold the headings that were folded before.
+Also used as :around advice for `org-update-dblock'."
+  (if (not (derived-mode-p 'org-mode))
+      (apply fn args)
+    (let ((states (make-hash-table :test #'equal)))
+      (my/org-map-heading-keys
+       (lambda (key)
+         (when-let* ((state (my/org-fold-state-at-heading)))
+           (puthash key state states))))
+      (prog1 (apply fn args)
+        (unless (hash-table-empty-p states)
+          (my/org-map-heading-keys
+           (lambda (key)
+             (pcase (gethash key states)
+               ('subtree (org-fold-hide-subtree))
+               ('entry (org-fold-hide-entry))))))))))
+
+(with-eval-after-load 'org
+  (advice-add 'org-update-dblock :around #'my/org-keep-folds))
 
 (defun my/om-dash-refresh (&optional buf)
   "Refresh om-dash dynamic blocks in BUF (default: current buffer)."
   (interactive)
   (my/om-dash-async-update-dblocks (or buf (current-buffer))))
+
+(defun my/om-dash-refresh-when-visible (buf)
+  "Refresh the om-dash blocks of BUF now, or once BUF is displayed.
+The dashboard agenda visits every project note in the background;
+refreshing them all would start one Emacs and several `gh' per note."
+  (when (buffer-live-p buf)
+    (if (get-buffer-window buf t)
+        (my/om-dash-async-update-dblocks buf)
+      (with-current-buffer buf
+        (add-hook 'window-buffer-change-functions
+                  #'my/om-dash-refresh-on-display nil t)))))
+
+(defun my/om-dash-refresh-on-display (window)
+  "Run the refresh that was postponed until WINDOW showed its buffer."
+  (let ((buf (window-buffer window)))
+    (with-current-buffer buf
+      (remove-hook 'window-buffer-change-functions
+                   #'my/om-dash-refresh-on-display t))
+    (run-with-idle-timer my/om-dash-auto-update-delay nil
+                         #'my/om-dash-refresh-when-visible buf)))
 
 (defun my/om-dash-load-for-org ()
   "Schedule an om-dash refresh when an org project file is opened.
@@ -754,7 +873,7 @@ Only files under `my/om-dash-auto-update-dir' are refreshed."
   (when (my/om-dash-auto-update-buffer-p)
     (let ((buf (current-buffer)))
       (run-with-idle-timer my/om-dash-auto-update-delay nil
-                           #'my/om-dash-async-update-dblocks buf))))
+                           #'my/om-dash-refresh-when-visible buf))))
 
 
 ;; om-dash の動的ブロック (#+BEGIN: om-dash-github) を org-lint の
@@ -913,7 +1032,7 @@ file so dashboards are up to date on every project switch."
           ;; ここで明示的にスケジュールする。
           (let ((buf (current-buffer)))
             (run-with-idle-timer my/om-dash-auto-update-delay nil
-                                 #'my/om-dash-async-update-dblocks buf)))
+                                 #'my/om-dash-refresh-when-visible buf)))
       (message "Not in a project"))))
 
 (defun my/capture-project-todo ()
