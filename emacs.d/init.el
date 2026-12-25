@@ -119,8 +119,9 @@ surrogate minibuffer frame errors."
   ;; consult-buffer 等は consult ロード済みを前提とするため、
   ;; evil のキーマップが存在してからバインドする（:after evil 相当）
   (with-eval-after-load 'evil
-    (define-key evil-normal-state-map (kbd "C-l") #'consult-line)
-    (define-key evil-normal-state-map (kbd "SPC i") #'consult-buffer))
+    (define-key evil-normal-state-map (kbd "SPC i") #'consult-buffer)
+    (define-key evil-normal-state-map (kbd "C-c l") #'consult-line)
+    (define-key evil-normal-state-map (kbd "C-l") #'consult-line))
   :bind* (("C-." . embark-act)))
 
 (leaf consult-dir)
@@ -144,14 +145,23 @@ surrogate minibuffer frame errors."
           ("C-." . embark-act))))
 
 ;; Vim Keybind
+;; insert state の C-h はカーソル前の一文字を削除する。
+;; `evil-delete-backward-char-and-join' は行頭で前の行と連結してしまうため使わない。
+(defun my/evil-insert-delete-backward-char ()
+  "Delete one character before point.
+Do nothing at the beginning of a line, so lines are never joined."
+  (interactive)
+  (unless (bolp)
+    (delete-region (1- (point)) (point))))
+
 (leaf evil
   :require t
   :bind ((:evil-normal-state-map
-          ("C-k" . evil-scroll-up) 
-          ("C-j" . evil-scroll-down))
+          ("C-j" . evil-scroll-down)
+          ("C-k" . evil-scroll-up))
          (:evil-insert-state-map
 	  ;; ("C-j" . newline-and-indent)
-	  ("C-h" . evil-delete-backward-char-and-join)))
+	  ("C-h" . my/evil-insert-delete-backward-char)))
   :config
   (setq evil-backspace-join-lines t)
   (evil-mode 1))
@@ -168,7 +178,6 @@ surrogate minibuffer frame errors."
          (:evil-insert-state-map
           ("s" . nil)
 	  ;; ("sd" . puni-splice)
-          ("C-l" . puni-mark-sexp-at-point)
           ("C-p" . puni-slurp-forward)
           ("C-n" . puni-barf-forward)))
   :init
@@ -342,7 +351,19 @@ surrogate minibuffer frame errors."
     (indent-line-to 0)))
 
 (with-eval-after-load 'org
-  (define-key org-mode-map (kbd "RET") #'my/org-return-no-indent))
+  (define-key org-mode-map (kbd "RET") #'my/org-return-no-indent)
+  ;; アウトライン操作を M-矢印 から M-hjkl に置き換える。
+  ;; M-h/j/k/l: 昇格・下へ・上へ・降格 (その行だけ / 項目を上下入れ替え)
+  ;; M-H/J/K/L: 子ごと昇格・降格・入れ替え (M-S-矢印 相当)
+  (dolist (binding '(("M-h" . org-metaleft)
+                     ("M-j" . org-metadown)
+                     ("M-k" . org-metaup)
+                     ("M-l" . org-metaright)
+                     ("M-H" . org-shiftmetaleft)
+                     ("M-J" . org-shiftmetadown)
+                     ("M-K" . org-shiftmetaup)
+                     ("M-L" . org-shiftmetaright)))
+    (define-key org-mode-map (kbd (car binding)) (cdr binding))))
 
 (add-hook 'org-mode-hook
           (lambda ()
@@ -434,6 +455,10 @@ surrogate minibuffer frame errors."
 (leaf org-modern
   :after org
   :config
+  ;; 見出し記号は折りたたみ状態ではなく階層で決める (fold → replace)。
+  ;; 記号は階層 1, 2, 3... の順に使われ、足りない階層は最後の記号を繰り返す。
+  (setq org-modern-star 'replace
+        org-modern-replace-stars "◉○◈◇✳")
   (setq org-modern-list '((?* . "•")
                           (?+ . "•")
                           (?- . "•")))
@@ -479,6 +504,31 @@ surrogate minibuffer frame errors."
 (leaf ob-gleam)
 
 (leaf org-nix-shell)
+
+;; om-dash は表の列幅を `length' (文字数) で計算するため、全角文字を含む
+;; 行だけ右端がずれる。表を挿入した直後に `org-table-align' で表示幅基準に
+;; 揃え直す。非同期更新の子プロセス (`my/om-dash-async--child-form') にも
+;; 同じ advice が要るので、定義をフォームとして保持し、親では eval し、
+;; 子へは埋め込んで渡す。
+(defconst my/om-dash-realign-table-def
+  '(defun my/om-dash-realign-table (orig &rest args)
+     "Call ORIG with ARGS, then realign the inserted table by display width."
+     (let ((start (point))
+           (end (copy-marker (point) t)))
+       (prog1 (apply orig args)
+         (save-excursion
+           (goto-char start)
+           (skip-chars-forward " \t\n")
+           (when (org-at-table-p)
+             (org-table-align)))
+         (goto-char end)
+         (set-marker end nil))))
+  "Definition of `my/om-dash-realign-table', shared with async children.")
+
+(eval my/om-dash-realign-table-def t)
+
+(with-eval-after-load 'om-dash
+  (advice-add 'om-dash--insert-table :around #'my/om-dash-realign-table))
 
 (leaf om-dash
   :after org
@@ -579,6 +629,8 @@ yields nil, so one broken block cannot discard the whole refresh."
        (require 'cl-lib)
        (require 'org)
        (require 'om-dash)
+       ,my/om-dash-realign-table-def
+       (advice-add 'om-dash--insert-table :around #'my/om-dash-realign-table)
        ,todo-var
        ,om-dash-vars
        ,exec-path-var
@@ -909,7 +961,28 @@ file so dashboards are up to date on every project switch."
   (skk-latin-mode 1)
   (global-set-key (kbd "C-x C-j") 'skk-mode)
   (global-set-key (kbd "<henkan>") 'skk-kakutei)
-  (global-set-key (kbd "<muhenkan>") 'skk-latin-mode))
+  (global-set-key (kbd "<muhenkan>") 'skk-latin-mode)
+  ;; evil の insert state で C-j = かな入力、C-l = 英数入力。
+  ;; normal state の C-l は consult-line（consult の leaf で定義）。
+  ;; normal state の C-j は evil-scroll-down なので SKK は有効化しない。
+  ;; evil の state map は skk のマイナーモードマップより優先されるため、
+  ;; ▽/▼ モード中の C-j は skk-kakutei に委ねて確定として振る舞わせる。
+  (defun my/skk-kana ()
+    "SKK のかな入力を有効にする。変換中なら確定する。"
+    (interactive)
+    (cond ((not (bound-and-true-p skk-mode)) (skk-mode 1))
+          ((or skk-latin-mode skk-jisx0208-latin-mode) (skk-j-mode-on))
+          (t (call-interactively #'skk-kakutei))))
+  (defun my/skk-latin ()
+    "SKK を英数 (ASCII) 入力に切り替える。"
+    (interactive)
+    (unless (bound-and-true-p skk-mode)
+      (skk-mode 1))
+    (skk-latin-mode 1))
+  (with-eval-after-load 'evil
+    (define-key evil-insert-state-map (kbd "C-j") #'my/skk-kana)
+    (define-key evil-insert-state-map (kbd "C-l") #'my/skk-latin)
+    (define-key evil-normal-state-map (kbd "C-j") #'evil-scroll-down)))
 
 (leaf ddskk-posframe
   :global-minor-mode t)
@@ -958,7 +1031,8 @@ file so dashboards are up to date on every project switch."
   ;; flycheck-global-modes の '(not ...) は after-change-major-mode-hook
   ;; 経由の新規バッファには効くが、global-flycheck-mode 有効化時点で
   ;; 既存の *scratch* には適用されない。明示的に無効化する。
-  (setq flycheck-global-modes '(not lisp-interaction-mode))
+  ;; scratch は org-mode になったため org-mode も除外する。
+  (setq flycheck-global-modes '(not lisp-interaction-mode org-mode))
   (defun my/flycheck-disable-in-scratch (&rest _)
     "Disable flycheck in *scratch* buffer if it exists."
     (let ((buf (get-buffer "*scratch*")))
@@ -1017,6 +1091,84 @@ file so dashboards are up to date on every project switch."
     (flycheck-select-checker 'efm-license-lint)))
 (add-hook 'flycheck-mode-hook #'my/efm-license-lint-select-checker)
 
+;; efm-license-lint の診断 (依存のバージョンとライセンス) を posframe に一覧で常時表示する。
+;; hover / inline 表示 (flycheck-posframe, flycheck-inline, エコー領域, 強調) は
+;; このモードを有効にしたバッファでだけ止める。
+;; メッセージ形式: <名前>@<指定> (<解決バージョン>): <ライセンス> [<取得元>]
+(defconst my/efm-license-posframe-buffer " *efm-license*")
+(defconst my/efm-license-posframe--message-re
+  "\\`\\(.+?\\)\\(?: (\\(.+?\\))\\)?: \\(.+\\) \\[[^]]+\\]\\'")
+
+(defun my/efm-license-posframe--rows ()
+  "現在のバッファの efm-license-lint の診断を (LINE NAME VERSION LICENSE) の行にする。"
+  (let (rows)
+    (dolist (err flycheck-current-errors)
+      (let ((msg (or (flycheck-error-message err) "")))
+        (when (string-match my/efm-license-posframe--message-re msg)
+          (push (list (or (flycheck-error-line err) 0)
+                      (match-string 1 msg)
+                      (or (match-string 2 msg) "-")
+                      (match-string 3 msg))
+                rows))))
+    (sort rows (lambda (a b) (< (car a) (car b))))))
+
+(defun my/efm-license-posframe--string (rows)
+  "ROWS を名前・バージョン・ライセンスの列に揃えた文字列にする。"
+  (let ((w (apply #'max 1 (mapcar (lambda (r) (string-width (nth 1 r))) rows)))
+        (v (apply #'max 1 (mapcar (lambda (r) (string-width (nth 2 r))) rows))))
+    (mapconcat
+     (lambda (r)
+       (format "%s  %s  %s"
+               (truncate-string-to-width (nth 1 r) w nil ?\s)
+               (truncate-string-to-width (nth 2 r) v nil ?\s)
+               (nth 3 r)))
+     rows "\n")))
+
+(defun my/efm-license-posframe-refresh (&rest _)
+  "全依存のバージョンとライセンスを posframe に出す。無ければ隠す。"
+  (let ((rows (and (bound-and-true-p my/efm-license-posframe-mode)
+                   (my/efm-license-posframe--rows))))
+    (if (and rows (display-graphic-p))
+        (posframe-show my/efm-license-posframe-buffer
+                       :string (my/efm-license-posframe--string rows)
+                       :poshandler #'posframe-poshandler-window-top-right-corner
+                       :internal-border-width 8
+                       :border-width 1
+                       :accept-focus nil)
+      (posframe-hide my/efm-license-posframe-buffer))))
+
+(define-minor-mode my/efm-license-posframe-mode
+  "依存のバージョンとライセンスを posframe に常時表示する。"
+  :lighter " Lic"
+  (if my/efm-license-posframe-mode
+      (progn
+        (require 'posframe)
+        ;; hover / inline 表示をこのバッファだけ止める
+        (when (bound-and-true-p flycheck-posframe-mode) (flycheck-posframe-mode -1))
+        (when (bound-and-true-p flycheck-inline-mode) (flycheck-inline-mode -1))
+        (setq-local flycheck-display-errors-function #'ignore
+                    flycheck-highlighting-mode nil
+                    lsp-ui-sideline-show-diagnostics nil)
+        (add-hook 'flycheck-after-syntax-check-hook #'my/efm-license-posframe-refresh nil t)
+        (add-hook 'window-selection-change-functions #'my/efm-license-posframe-refresh)
+        (my/efm-license-posframe-refresh))
+    (kill-local-variable 'flycheck-display-errors-function)
+    (kill-local-variable 'flycheck-highlighting-mode)
+    (kill-local-variable 'lsp-ui-sideline-show-diagnostics)
+    (remove-hook 'flycheck-after-syntax-check-hook #'my/efm-license-posframe-refresh t)
+    (when (featurep 'posframe) (posframe-hide my/efm-license-posframe-buffer))))
+
+(defun my/efm-license-posframe-enable ()
+  "Gleam のマニフェストで flycheck-mode が有効になったら posframe 表示にする。
+`flycheck-posframe-mode' は同じ `flycheck-mode-hook' で後から有効になるため、
+depth を大きくして最後に実行し、止め直す。"
+  (when (and flycheck-mode
+             (memq major-mode '(toml-ts-mode conf-toml-mode))
+             (buffer-file-name)
+             (member (file-name-nondirectory (buffer-file-name)) my/gleam-manifest-files))
+    (my/efm-license-posframe-mode 1)))
+(add-hook 'flycheck-mode-hook #'my/efm-license-posframe-enable 90)
+
 ;; Copilot
 (leaf copilot
   :bind ((:copilot-completion-map
@@ -1037,10 +1189,7 @@ file so dashboards are up to date on every project switch."
   "Gleam のマニフェストを訪れているバッファでのみ `lsp-deferred' を呼ぶ。"
   (when-let ((file (buffer-file-name)))
     (when (member (file-name-nondirectory file) my/gleam-manifest-files)
-      (lsp-deferred)
-      ;; ライセンス診断をホバーなしで行の下に常時インライン表示する。
-      (require 'flycheck-inline)
-      (flycheck-inline-mode 1))))
+      (lsp-deferred))))
 
 (leaf lsp-mode
   :hook
@@ -1762,6 +1911,18 @@ Forces re-root even if treemacs was already open on a different project."
              (cons (car arity) 2)
            arity))))))
 
+;; textui: md-mode が依存するテキスト UI ライブラリ (yibie/textui)
+;; ライブラリなので明示ロードはせず、md-mode 側の require に任せる。
+(leaf textui
+  :doc "Declarative text UI library for Emacs buffers")
+
+;; md-mode: textui ベースの Markdown 編集・レンダリングモード (yibie/md-mode)
+;; 既存の .md -> markdown-mode (lsp / flycheck 連携あり) は維持し、
+;; md-mode は M-x md-mode で明示的に切り替えて使う。
+;; md-mode 本体は autoload されていないため :commands で登録する。
+(leaf md-mode
+  :commands md-mode)
+
 ;; leaf の :hook がパッケージロード済み時に確実に効かないため直接登録する。
 ;; markdown-ts-mode は markdown-mode から派生していないため両方に登録する。
 (defun my/blog-markdown-capf-setup ()
@@ -2361,7 +2522,148 @@ VALUE can be nil (skip), t (flag only), or a non-empty string (flag + value)."
   (devnull-hydra-setup))
 
 (leaf ox-typst
-  :after org-mode)
+  :after org
+  :require t
+  :config
+  ;; touying 用の派生バックエンド。ox-typst は見出しを
+  ;; `#heading(level: N)[...]' で出力するが、これだと `depth' フィールドが
+  ;; 立たず touying のスライド分割 (`it.depth') が失敗する。
+  ;; 見出しだけ Typst のマークアップ `= 見出し' で出力する。
+  ;; レベルは相対ではなく org の見出しレベルそのまま (`**' → `==') にする。
+  ;; `*' を書かずに `**' だけでスライドを並べられるようにするため。
+  (defun my/org-typst-touying-headline (headline contents info)
+    (concat (make-string (org-element-property :level headline) ?=)
+            " "
+            (org-export-data (org-element-property :title headline) info)
+            "\n"
+            contents))
+
+  ;; `#+TYPST_TITLE_SLIDE: <関数名>' があれば、#+TITLE / #+SUBTITLE /
+  ;; #+AUTHOR / #+TYPST_ICON を名前付き引数にしてその関数を呼ぶ。
+  ;; 関数自体はスライド側の Typst ライブラリで定義する。
+  (defun my/org-typst-touying--title-slide (info)
+    (when-let* ((fn (org-string-nw-p (plist-get info :typst-title-slide))))
+      (let* ((data (lambda (key)
+                     (when-let* ((v (plist-get info key)))
+                       (org-string-nw-p (org-export-data v info)))))
+             (title (funcall data :title))
+             (subtitle (funcall data :subtitle))
+             (author (and (plist-get info :with-author) (funcall data :author)))
+             (icon (org-string-nw-p (plist-get info :typst-icon)))
+             (args (delq nil
+                         (list (and title (format "title: [%s]" title))
+                               (and subtitle (format "subtitle: [%s]" subtitle))
+                               (and author (format "author: [%s]" author))
+                               (and icon (format "icon: image(%s, width: 10%%)"
+                                                 (org-typst--as-string icon)))))))
+        (format "#%s(%s)\n" (string-trim fn) (string-join args ", ")))))
+
+  ;; ox-typst は `#set heading(numbering: ...)' を必ず出力するので、
+  ;; スライドでは番号を消す。タイトルスライドは本文の先頭に置く。
+  (defun my/org-typst-touying-template (contents info)
+    (let ((org-typst-heading-numbering 'none))
+      (org-typst-template
+       (concat (my/org-typst-touying--title-slide info) contents)
+       info)))
+
+  ;; `#+begin_note ... #+end_note' を touying の `#speaker-note[...]' にする。
+  ;; それ以外の special block は ox-typst の既定どおり中身だけを出す。
+  (defun my/org-typst-touying-special-block (special-block contents info)
+    (if (string-equal (downcase (org-element-property :type special-block))
+                      "note")
+        (format "#speaker-note[\n%s]\n" (or contents ""))
+      (org-typst-special-block special-block contents info)))
+
+  ;; ox-typst は .typ のディレクトリを --root にするため、
+  ;; `../../lib/theme.typ' のような共有ライブラリを読めない。
+  ;; flake.nix のあるディレクトリ (無ければ VCS ルート) を --root にする。
+  (defun my/org-typst-touying-compile (typst-file)
+    (let* ((dir (file-name-directory (expand-file-name typst-file)))
+           (root (or (locate-dominating-file dir "flake.nix")
+                     (vc-root-dir)
+                     dir))
+           (org-typst-process
+            (format "typst c \"%%s\" --root %s"
+                    (shell-quote-argument (expand-file-name root)))))
+      (org-typst-compile typst-file)))
+
+  ;; プロジェクト系の設定で default-directory がリポジトリ直下になることが
+  ;; あるため、.typ は必ず org ファイルと同じディレクトリに出力する。
+  ;; indirect buffer では `buffer-file-name' が nil なので base buffer を見る。
+  (defun my/org-typst-touying--output-file (subtreep)
+    (let* ((file (buffer-file-name (buffer-base-buffer)))
+           (default-directory
+            (if file (file-name-directory file) default-directory)))
+      (expand-file-name (org-export-output-file-name ".typ" subtreep))))
+
+  (defun my/org-typst-touying-export-to-typst
+      (&optional async subtreep visible-only body-only ext-plist)
+    (interactive)
+    (org-export-to-file 'typst-touying
+        (my/org-typst-touying--output-file subtreep)
+      async subtreep visible-only body-only ext-plist))
+
+  (defun my/org-typst-touying-export-to-pdf
+      (&optional async subtreep visible-only body-only ext-plist)
+    (interactive)
+    (org-export-to-file 'typst-touying
+        (my/org-typst-touying--output-file subtreep)
+      async subtreep visible-only body-only ext-plist
+      #'my/org-typst-touying-compile))
+
+  ;; C-c y で touying 用 .typ を書き出す (y は touying の y)
+  (define-key org-mode-map (kbd "C-c y") #'my/org-typst-touying-export-to-typst)
+
+  ;; slides リポジトリの org は保存時に .typ へ自動で書き出す。
+  ;; 旧来のスライドは babel の :tangle で main.typ を作っているので、
+  ;; 書き出すと上書きしてしまう。ox-typst 用の org
+  ;; (#+TYPST_TITLE_SLIDE か、ox-typst.typ を読む #+TYPST_HEADER がある)
+  ;; だけを対象にする。
+  (defvar my/org-typst-touying-auto-export-root
+    "~/.ghq/github.com/Comamoca/slides/"
+    "保存時に typst-touying で自動書き出しする org を置くディレクトリ。")
+
+  (defun my/org-typst-touying--auto-export-p ()
+    (when-let* ((file (buffer-file-name (buffer-base-buffer))))
+      (and (file-in-directory-p
+            file (expand-file-name my/org-typst-touying-auto-export-root))
+           (let ((kw (org-collect-keywords
+                      '("TYPST_TITLE_SLIDE" "TYPST_HEADER"))))
+             (or (assoc "TYPST_TITLE_SLIDE" kw)
+                 (seq-some (lambda (v) (string-search "ox-typst.typ" v))
+                           (cdr (assoc "TYPST_HEADER" kw))))))))
+
+  (defun my/org-typst-touying--auto-export ()
+    (when (my/org-typst-touying--auto-export-p)
+      (condition-case err
+          (message "Exported %s"
+                   (abbreviate-file-name
+                    (my/org-typst-touying-export-to-typst)))
+        (error (message "typst-touying auto export failed: %s"
+                        (error-message-string err))))))
+
+  (defun my/org-typst-touying-setup-auto-export ()
+    (add-hook 'after-save-hook #'my/org-typst-touying--auto-export nil t))
+
+  (add-hook 'org-mode-hook #'my/org-typst-touying-setup-auto-export)
+
+  (org-export-define-derived-backend 'typst-touying 'typst
+    :translate-alist '((headline . my/org-typst-touying-headline)
+                       (template . my/org-typst-touying-template)
+                       (special-block . my/org-typst-touying-special-block))
+    :options-alist
+    '((:subtitle "SUBTITLE" nil nil parse)
+      (:typst-title-slide "TYPST_TITLE_SLIDE" nil nil t)
+      (:typst-icon "TYPST_ICON" nil nil t))
+    :menu-entry
+    '(?Y "Export to Typst (touying slides)"
+         ((?f "As Typst file" my/org-typst-touying-export-to-typst)
+          (?p "As PDF file" my/org-typst-touying-export-to-pdf)
+          (?o "As PDF file and open"
+              (lambda (a s v b)
+                (if a (my/org-typst-touying-export-to-pdf t s v b)
+                  (org-open-file
+                   (my/org-typst-touying-export-to-pdf nil s v b)))))))))
 
 (leaf agent-shell
   :require t
@@ -2381,9 +2683,11 @@ VALUE can be nil (skip), t (flag only), or a non-empty string (flag + value)."
 	(agent-shell-anthropic-make-authentication :login t))
   (setq agent-shell-anthropic-claude-acp-command
 	`("env" "--unset=CLAUDECODE" ,(executable-find "claude-agent-acp")))
+  ;; claude は home-manager の home-manager-path から直接入っており、ラッパーの
+  ;; ~/.nix-profile/bin/.claude-wrapped は存在しない。実体を渡す。
   (setq agent-shell-anthropic-claude-environment
 	`(,(format "CLAUDE_CODE_EXECUTABLE=%s"
-		   (expand-file-name "~/.nix-profile/bin/.claude-wrapped"))))
+		   (or (executable-find "claude") "claude"))))
   ;; jcode: `jcode acp' を ACP エージェントとして登録する。
   ;; 認証とモデルは jcode 自身が ~/.jcode/config.toml (env_file = "omniroute.env")
   ;; から読むので、ここで環境変数を渡す必要はない。
@@ -2403,6 +2707,85 @@ VALUE can be nil (skip), t (flag only), or a non-empty string (flag + value)."
                       :context-buffer buffer))
      :install-instructions "jcode を PATH に置く (llm-agents.jcode)。"))
   (add-to-list 'agent-shell-agent-configs #'my/agent-shell-jcode-make-config)
+
+  ;; jcode のモデル切替。jcode acp がモデル一覧として返す ID はプロバイダ名の
+  ;; 付かない裸の名前 (claude-opus-5-5 など) で、ACP セッションの裸の名前は
+  ;; OpenRouter のルートとして解決される。OpenRouter は鍵が無いので 401 か
+  ;; 「OPENROUTER_API_KEY not found」で失敗する。さらに 401 の後しばらくは、
+  ;; 共有サーバー上の他のセッションまで failover エラーで落ちる。
+  ;; `provider:model' 形式 (claude:claude-opus-5-5、opencode-go:deepseek-v4-pro、
+  ;; omniroute:static-thrifty) なら正しく切り替わるので (jcode 1.11.7 で実測)、
+  ;; jcode バッファでは agent-shell 標準のモデル選択 (C-c C-v、transient の v、
+  ;; ヘッダのモデル名クリック) をこの形式の `/model' 送信に置き換える。
+  (defvar my/agent-shell-jcode-cli-providers '("claude" "opencode-go")
+    "`jcode -p P model list' でモデル一覧を引くプロバイダ。")
+
+  (defvar my/agent-shell-jcode-config-providers '("omniroute" "weave")
+    "~/.jcode/config.toml の [[providers.P.models]] からモデル一覧を引くプロバイダ。")
+
+  (defun my/agent-shell-jcode--config-models (provider)
+    "~/.jcode/config.toml に書かれた PROVIDER のモデル ID を返す。"
+    (let ((file (expand-file-name "~/.jcode/config.toml"))
+          (header (format "[[providers.%s.models]]" provider))
+          ids)
+      (when (file-readable-p file)
+        (with-temp-buffer
+          (insert-file-contents file)
+          (goto-char (point-min))
+          (while (search-forward header nil t)
+            (when (re-search-forward "^id = \"\\([^\"]+\\)\"" nil t)
+              (push (match-string 1) ids)))))
+      (nreverse ids)))
+
+  (defun my/agent-shell-jcode--model-specs ()
+    "jcode の `/model' に渡せる `provider:model' のリストを返す。"
+    (let ((jcode (or (executable-find "jcode")
+                     (user-error "jcode が見つからない"))))
+      (append
+       (mapcan (lambda (provider)
+                 (mapcar (lambda (model) (concat provider ":" model))
+                         (ignore-errors
+                           (process-lines jcode "-p" provider "model" "list"))))
+               my/agent-shell-jcode-cli-providers)
+       (mapcan (lambda (provider)
+                 (mapcar (lambda (model) (concat provider ":" model))
+                         (my/agent-shell-jcode--config-models provider)))
+               my/agent-shell-jcode-config-providers))))
+
+  (defun my/agent-shell-jcode-buffer-p ()
+    "現在のバッファが jcode の agent-shell なら non-nil。"
+    (and (derived-mode-p 'agent-shell-mode)
+         (eq (map-nested-elt agent-shell--state '(:agent-config :identifier))
+             'jcode)))
+
+  (defun my/agent-shell-jcode-set-model (spec)
+    "jcode セッションのモデルを SPEC (`provider:model') に切り替える。"
+    (interactive
+     (progn
+       (unless (my/agent-shell-jcode-buffer-p)
+         (user-error "jcode の agent-shell バッファではない"))
+       (list (completing-read "jcode model (provider:model): "
+                              (my/agent-shell-jcode--model-specs)))))
+    (when (shell-maker-busy)
+      (user-error "jcode が応答中。終わってから切り替える"))
+    (let ((start (agent-shell--prompt-input-start)))
+      (unless start
+        (user-error "入力プロンプトが無い"))
+      ;; `/model' は入力の先頭にあるときだけコマンドとして扱われる。
+      (unless (string-blank-p (buffer-substring-no-properties start (point-max)))
+        (user-error "入力中のテキストを消してから切り替える")))
+    (agent-shell-insert :text (concat "/model " spec)
+                        :submit t
+                        :no-focus t
+                        :shell-buffer (current-buffer)))
+
+  (defun my/agent-shell-jcode--set-session-model-a (orig &rest args)
+    "jcode バッファでは ORIG の代わりに `my/agent-shell-jcode-set-model' を使う。"
+    (if (my/agent-shell-jcode-buffer-p)
+        (call-interactively #'my/agent-shell-jcode-set-model)
+      (apply orig args)))
+  (advice-add 'agent-shell-set-session-model
+              :around #'my/agent-shell-jcode--set-session-model-a)
 
   ;; evil に奪われるので evil-define-key で設定
   ;; RET で改行、C-c C-c で送信、C-x c で取消
@@ -2438,6 +2821,12 @@ VALUE can be nil (skip), t (flag only), or a non-empty string (flag + value)."
   ;; 上流 herdr-agents-visit は既存 buffer の表示のみで生成をしない
   ;; (buffer 消失後に呼ぶと沈黙する) ため、生成pathを追加したローカル修正
   (require 'my-herdr-agents-visit))
+
+;; herdr-transcripts のセッションを completing-read で選び、herdr 側の
+;; フォーカスを切り替える (実行中ならそのペイン、それ以外は新しいタブで再開)
+(leaf my-herdr-transcripts
+  :commands my/herdr-transcripts
+  :bind (("C-c T" . my/herdr-transcripts)))
 
 (leaf claudemacs
   :bind ((:evil-normal-state-map
@@ -2519,12 +2908,71 @@ Scans up to 10 characters around point to find an image display property."
                      (imagep display))))
 
 (defun my/dashboard-randomize-banner ()
-  "Set a new random banner image and refresh the dashboard."
+  "Set a new random banner image and swap it into the dashboard buffer.
+`dashboard-refresh-buffer' は dashboard 全体を作り直すため、agenda
+セクションの再構築 (project org ファイルの再 visit + `org-map-entries')
+まで走って数秒待たされる。バナーの display プロパティとタイトル行だけを
+差し替えれば、画像切替は数十 ms で済む。"
   (interactive)
   (when-let ((img (my/dashboard-random-image)))
     (setq dashboard-startup-banner img)
-    (setq dashboard-banner-logo-title (or (my/dashboard-album-name) "SHINY COLORS"))
-    (dashboard-refresh-buffer)))
+    (my/dashboard-update-banner-title)
+    (if-let ((buf (get-buffer dashboard-buffer-name)))
+        (with-current-buffer buf
+          (let ((inhibit-read-only t)
+                (region (my/dashboard-banner-region)))
+            (if region
+                (progn
+                  (put-text-property (car region) (cdr region)
+                                     'display (my/dashboard-banner-image img))
+                  (my/dashboard-update-title-line))
+              ;; 画像バナーがまだ無い (ascii バナー等) ときだけ全体を作り直す
+              (dashboard-refresh-buffer))))
+      ;; *dashboard* が無いときは変数を更新するだけ (次回描画で反映される)
+      nil)))
+
+(defun my/dashboard-banner-region ()
+  "Return the (BEG . END) of the banner image in the current buffer.
+The banner is the first region whose `display' property is an image
+object.  Return nil when the dashboard has no image banner."
+  (save-excursion
+    (goto-char (point-min))
+    (let (beg)
+      (while (and (not beg) (< (point) (point-max)))
+        (if (imagep (get-text-property (point) 'display))
+            (setq beg (point))
+          (goto-char (next-single-property-change
+                      (point) 'display nil (point-max)))))
+      (when beg
+        (cons beg (next-single-property-change beg 'display nil (point-max)))))))
+
+(defun my/dashboard-banner-image (path)
+  "Create the banner image object for PATH like `dashboard-insert-banner' does."
+  (if (and (fboundp 'image-transforms-p)
+           (memq 'scale (ignore-errors (image-transforms-p))))
+      (apply #'create-image path nil nil dashboard-image-extra-props)
+    (create-image path nil nil)))
+
+(defun my/dashboard-update-title-line ()
+  "Replace the banner title line with `dashboard-banner-logo-title'.
+The title is re-centered with `dashboard-center-text' so album names of
+different lengths stay centered."
+  (save-excursion
+    (goto-char (point-min))
+    (let (beg)
+      (while (and (not beg) (< (point) (point-max)))
+        (if (eq (get-text-property (point) 'face) 'dashboard-banner-logo-title)
+            (setq beg (point))
+          (goto-char (next-single-property-change
+                      (point) 'face nil (point-max)))))
+      (when beg
+        (let ((line-beg (line-beginning-position))
+              (line-end (line-end-position)))
+          (delete-region line-beg line-end)
+          (goto-char line-beg)
+          (insert (propertize dashboard-banner-logo-title
+                              'face 'dashboard-banner-logo-title))
+          (dashboard-center-text line-beg (point)))))))
 
 (defun my/dashboard-album-name ()
   "Extract album name from `dashboard-startup-banner' filename.
@@ -2607,7 +3055,10 @@ under `my/project-notes-dir' without touching the global agenda."
   (setq dashboard-filter-agenda-entry #'my/dashboard-filter-agenda-entry)
   (setq dashboard-agenda-sort-strategy '(todo-state-up priority-down))
   (setq dashboard-agenda-prefix-format " %i %-18:c %s ")
-  (setq dashboard-agenda-release-buffers t)
+  ;; agenda が開いた project org バッファを解放すると、次の dashboard 再構築で
+  ;; 全ファイルを visit し直すことになり数秒かかる。`my/dashboard-warm-agenda-cache'
+  ;; がバッファを温存する前提なので、ここでは解放しない (warm なら数十 ms)。
+  (setq dashboard-agenda-release-buffers nil)
   (advice-add 'dashboard-get-agenda :around #'my/dashboard-agenda-project-files)
   ;; 全ジャケットを幅300pxに統一（高さはアスペクト比で自動計算）
   (setq dashboard-image-banner-max-width 0)
@@ -3166,14 +3617,40 @@ Emacs for seconds right after each save."
          (selected (completing-read "blog " articles)))
     (find-file (expand-file-name selected src-dir)))) 
 
+(defun org-paste-image--dir-candidates (base)
+  "Return BASE (\"./\") and all directories under BASE recursively, relative to BASE.
+Uses fd (respects .gitignore, skips hidden dirs); falls back to find."
+  (let ((default-directory base))
+    (cons "./"
+          (if (executable-find "fd")
+              (process-lines "fd" "--type" "d" "--strip-cwd-prefix")
+            (mapcar (lambda (d) (concat (string-remove-prefix "./" d) "/"))
+                    (process-lines "find" "." "-mindepth" "1" "-type" "d"
+                                   "-not" "-path" "*/.*"))))))
+
 (defun org-paste-image ()
+  "Paste clipboard PNG into a directory chosen with consult and insert an org link.
+Candidates are the current directory and every directory under it (recursive).
+Typing a new path is allowed; it is created if missing."
   (interactive)
-  (setq filename (concat
-                  (expand-file-name (format-time-string "%Y-%m-%d-%H%M%S")
-				    "~/.ghq/github.com/Comamoca/org/imgs") ".png"))
-  (shell-command (concat  "wl-paste -t image/png > " filename))
-  (insert (concat "[[" filename "]]"))
-  (org-display-inline-images))
+  (let* ((base (expand-file-name default-directory))
+         (dir (expand-file-name
+               (consult--read (org-paste-image--dir-candidates base)
+                              :prompt (format "Save image to (%s): "
+                                              (abbreviate-file-name base))
+                              :sort nil
+                              :require-match nil
+                              :category 'file)
+               base))
+         (filename (expand-file-name
+                    (concat (format-time-string "%Y-%m-%d-%H%M%S") ".png") dir)))
+    (make-directory dir t)
+    (unless (zerop (call-process
+                    "sh" nil nil nil "-c"
+                    (format "wl-paste -t image/png > %s" (shell-quote-argument filename))))
+      (user-error "wl-paste failed (no image in clipboard?)"))
+    (insert (concat "[[" filename "]]"))
+    (org-display-inline-images)))
 
 (defun blog-paste-image ()
   (interactive)
@@ -3242,6 +3719,8 @@ Emacs for seconds right after each save."
 	message-server-alist
 	'()))
 
+(leaf olivetti)
+
 ;; ================ My configuratons ================ 
 
 (leaf server
@@ -3266,7 +3745,16 @@ Emacs for seconds right after each save."
 (setq ediff-window-setup-function 'ediff-setup-windows-plain)
 
 ;; Font
-(push '(font . "UDEV Gothic NF-14") default-frame-alist)
+;; サイズはピクセルで偶数に指定する。14pt (= 19px) のような奇数だと、
+;; 半角 (9.5px) が 10px に丸められる一方で全角は 19px のままになり、
+;; 全角 1 文字ごとに 1px ずれて表の右端が揃わない。
+(push '(font . "UDEV Gothic NF:pixelsize=20") default-frame-alist)
+
+;; 日本語の文字にも UDEV Gothic NF を使う。指定しないと fontset の
+;; フォールバックで別の CJK フォント (Noto Sans CJK など) が選ばれ、
+;; 全角の幅が半角のちょうど 2 倍にならないため、org の表などの桁揃えが崩れる。
+(dolist (script '(han kana cjk-misc))
+  (set-fontset-font t script (font-spec :family "UDEV Gothic NF")))
 
 ;; For auth-info
 ;; Emacs 30 では auth-source-backend の EIEIO 初期化に互換性問題があるため
@@ -3275,11 +3763,11 @@ Emacs for seconds right after each save."
 (setq create-lockfiles nil)
 
 ;; scratch バッファの初期メジャーモード
-(setq initial-major-mode 'emacs-lisp-mode)
+(setq initial-major-mode 'org-mode)
 ;; デーモンでは scratch バッファが init.el 読み込み前に作成されるため、
-;; 既存の *scratch* も明示的に emacs-lisp-mode に変更
+;; 既存の *scratch* も明示的に org-mode に変更
 (with-current-buffer "*scratch*"
-  (emacs-lisp-mode))
+  (org-mode))
 
 ;; ================================================
 ;; パフォーマンス最適化設定
@@ -3328,15 +3816,8 @@ Emacs for seconds right after each save."
 
 (global-set-key (kbd "C-c C-r") 'window-resizer)
 
-;; Zen mode — distraction free editing
-;; C-c C-> / C-c C-< でエディタ幅を調整
-(leaf zen-mode
-  :require t
-  :bind (("C-M-z" . zen-mode)))
-
 (define-key global-map (kbd "C-x s") 'blackening-region)
 (define-key global-map (kbd "C-;") 'comment-dwim)
-(define-key evil-insert-state-map (kbd "C-h") #'my/minibuffer-backspace)
 
 ;; minibuffer
 (defun my/minibuffer-backspace ()
@@ -3356,11 +3837,6 @@ Emacs for seconds right after each save."
 (mode-line-format-update)
 (eval-after-load 'smudge
   '(smudge-controller-start-player-status-timer))
-
-;; When org-mode
-(add-hook 'org-mode-hook
-	  (lambda ()
-            (define-key evil-insert-state-map (kbd "C-h") #'org-insert-heading)))
 
 (add-hook 'org-mode-hook
           (lambda ()
@@ -3507,6 +3983,25 @@ wl-copy は stdin を読み切ると fork してクリップボードを保持�
 
 ;; server-after-make-frame-hook に登録（emacsclient接続時のみ）
 (add-hook 'server-after-make-frame-hook #'my/apply-alpha-background)
+
+;; Emacs 32 (pgtk) の server.el は、クライアント要求を処理するたびに
+;; `pgtk-backend-display-class' を引数なしで呼んで Wayland かどうかを判定し、
+;; activation-token をサーバフレームにコピーする (bug#80926 対応)。
+;; フレームを 1 枚も持たないデーモンでは pgtk の display が未初期化なので、
+;; この呼び出しが `Frames are not in use or not initialized' で失敗し、
+;; `emacsclient -e' が式を評価する前に必ずエラーになる (2026-10-30 ビルドで実測)。
+;; 生きたグラフィカルフレームが無いときは空文字列を返して Wayland 判定を
+;; false にし、この経路をスキップさせる。
+(defun my/pgtk-backend-display-class-safe (fn &rest args)
+  "Call FN with ARGS, or return \"\" when no live graphical frame exists."
+  (if (and (null args)
+           (not (and (display-graphic-p) (frame-live-p (selected-frame)))))
+      ""
+    (apply fn args)))
+
+(when (fboundp 'pgtk-backend-display-class)
+  (advice-add 'pgtk-backend-display-class :around
+              #'my/pgtk-backend-display-class-safe))
 
 ;; ================================================
 
