@@ -4156,6 +4156,27 @@ Typing a new path is allowed; it is created if missing."
 
 (leaf olivetti)
 
+;; olivetti の余白はウィンドウの最小幅に数えられるため、そのままだと side window の
+;; 分割が "too small for splitting" で失敗し、treemacs が左ではなく右の通常ウィンドウに出る。
+;; side window の作成は `ignore-window-parameters' を t にするので、olivetti が用意している
+;; `olivetti-split-window' も呼ばれない。表示処理の間だけ余白を外し、終わったら付け直す。
+(defun my/olivetti-release-margins-for-side-window (fn &rest args)
+  "Call FN with ARGS while olivetti margins are removed from all windows."
+  (let ((windows (seq-filter
+                  (lambda (w)
+                    (buffer-local-value 'olivetti-mode (window-buffer w)))
+                  (window-list nil 'no-mini))))
+    (mapc #'olivetti-reset-window windows)
+    (unwind-protect
+        (apply fn args)
+      (dolist (w windows)
+        (when (window-live-p w)
+          (olivetti-set-window w))))))
+
+(with-eval-after-load 'olivetti
+  (advice-add 'display-buffer-in-side-window
+              :around #'my/olivetti-release-margins-for-side-window))
+
 ;; ================ My configuratons ================ 
 
 (leaf server
