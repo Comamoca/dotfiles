@@ -1893,6 +1893,18 @@ _/_: Playlist Search     _s_  : Shuffle           _q_: Quit
   ;; それ以上深くするとリポジトリ内部 (node_modules/ 等) に入り込む
   (setq projectile-project-search-path
 	`(,(cons (expand-file-name "~/.ghq/github.com/") 2)))
+  ;; projectile は search-path の探索をセッション中に 1 回しか行わないため、
+  ;; デーモン起動後に作った worktree や clone が切替候補に出てこない。
+  ;; 候補を出すたびに再探索する (root がキャッシュ済みなら 0.1 秒未満)。
+  (defun my/projectile-rediscover-projects (fn &rest args)
+    "Call FN with ARGS after making Projectile rescan its search path."
+    (setq projectile--search-path-discovered nil)
+    ;; owner ごとに出る進捗メッセージで *Messages* が埋まるのを防ぐ
+    (let ((inhibit-message t)
+          (message-log-max nil))
+      (apply fn args)))
+  (advice-add 'projectile-relevant-known-projects
+              :around #'my/projectile-rediscover-projects)
 
   :bind ((:projectile-mode-map
           ("C-c p" . projectile-command-map))))
