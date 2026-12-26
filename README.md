@@ -65,6 +65,9 @@ home-manager switch --flake .#Home
     `models: !!js ...`) に配る。手で回すなら
     `~/.bin/scripts/omniroute-combos/omniroute-combos`（`--check` で差分確認）。
     opencode は次回起動、dsh は再起動で反映。
+- [Paseo](paseo.nix) — コーディングエージェントのオーケストレーター
+  (`http://127.0.0.1:16119`)。PC 起動時に `paseo.service` (systemd user unit)
+  が立ち上がる。設定と構成は [docs/paseo.md](docs/paseo.md)。
 
 ## 📖 License
 

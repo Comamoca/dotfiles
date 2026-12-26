@@ -131,6 +131,15 @@
       url = "github:bea4dev/ShojiWM";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # Paseo (https://github.com/getpaseo/paseo)。コーディングエージェントを
+    # 束ねるデーモンで、paseo.nix が systemd user unit として常駐させる。
+    # 本体の nixpkgs にある paseo は 0.14.0 と古いので、0.22.4 が入った
+    # nixpkgs の rev を paseo 専用に固定する。cache.nixos.org にビルド済み
+    # バイナリがあるのでビルドは走らない (follows で本体の nixpkgs に
+    # 揃えるとキャッシュが外れ、1 時間級のビルドになる)。
+    # 更新はこの rev を書き換える。本体の nixpkgs が追いついたら消してよい。
+    nixpkgs-paseo.url = "github:NixOS/nixpkgs/c6886d43ba48ee635b6fdd0959ce725b4d72efd2";
   };
 
   nixConfig = {
@@ -366,6 +375,8 @@
                     kakehashi = inputs.kakehashi.packages.${system}.default;
                     shinycolors-jacket = import ./pkgs/shinycolors-jacket { pkgs = final; };
                     inherit omnigent;
+                    # paseo.nix が使う (inputs.nixpkgs-paseo のコメント参照)。
+                    paseo = inputs.nixpkgs-paseo.legacyPackages.${system}.paseo;
                   })
                 ];
               }

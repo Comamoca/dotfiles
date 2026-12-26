@@ -310,6 +310,7 @@ rec {
     ./weave-os.nix
     ./omniroute.nix
     ./omnigent.nix
+    ./paseo.nix
     ./orca.nix
     ./cloudflare-os-service.nix
   ];
