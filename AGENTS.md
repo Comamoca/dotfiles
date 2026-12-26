@@ -433,8 +433,18 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   ソケット `/run/user/1000/shojiwm.wayland-2.sock` に向ける)。`--key` の
   1 文字キーは大文字だと `resolve_chord` が Shift を足すので、Shift 無しの
   バインドを試すときは小文字で書く (`Super+M` ではなく `Super+m`)。
-  入れ子の窓は実デスクトップに出るので、そこをクリックすると
-  「窓の外をクリック」扱いでオーバービューが閉じる。
+  入れ子は実デスクトップに窓が出て、実際のマウス操作も拾ってしまう。画面に
+  触れずに試すには、ヘッドレスの cage の中で入れ子を動かす
+  (`WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 cage -- <スクリプト>`)。
+  ポインタは入れ子の `WAYLAND_DISPLAY` に向けた `wlrctl pointer move <dx> <dy>`
+  で動かせる。開閉はログの `input grab started` / `ended` で分かる。
+- ホットコーナー: カーソルを画面の左上の角 (1px) に当てるとオーバービューが
+  開き、もう一度当てると閉じる (niri の既定と同じ)。`overview.tsx` の
+  `bindHotCorner` (`dotfiles:` の箇所、上流に無い) を `index.tsx` が呼ぶ。
+  開くときは ShojiWM の `COMPOSITOR.pointer.bindHotCorner` を使うが、入力グラブ中
+  (= オーバービュー表示中) はコンポジタが領域を判定しないので、閉じる側は
+  `onPointerMotion` で判定している。全画面の窓の上とボタンを押している間は
+  開かない。niri と違い、ドラッグ＆ドロップ中も開かない。
 - `Super+Shift+R`（リロード）と `Super+Shift+Q`（終了）は ShojiWM 本体が持つ
   キーで上書きできない。niri の `Mod+Shift+R`（switch-preset-window-height）は
   使えない。

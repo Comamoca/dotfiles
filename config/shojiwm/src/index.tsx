@@ -162,6 +162,10 @@ const OVERVIEW = createOverview({
   stackOrder: (window) => windowStackOrder(HYBRID_WINDOW_MANAGER, window),
 });
 
+// dotfiles: niri のホットコーナーと同じく、カーソルを画面の左上の角に当てると
+// 開き、もう一度当てると閉じる。
+OVERVIEW.bindHotCorner();
+
 // Drag and drop: the dragged image on a card with the action and the kind of
 // data, flying back when a drop is refused (./drag-and-drop.tsx).
 installDragAndDrop();

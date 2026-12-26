@@ -118,6 +118,8 @@ const FOLLOW_START_PX = 12;
 const FLICK_VELOCITY = 500;
 const DRAG_START_PX = 8;
 const KEY_REPEAT = { delay: 380, interval: 110 };
+/** dotfiles: the hot corner, and how far out of it the pointer has to go before it counts again. */
+const HOT_CORNER = { size: 1, leaveMargin: 8 };
 
 /** A window this far outside the view (in screens) gives its texture back. */
 const KEEP = 0.5;
@@ -218,6 +220,8 @@ export interface OverviewOptions {
 export interface Overview {
   /** Open on `output`; closes it again, back to where it was, while open. */
   toggle(output: string): void;
+  /** dotfiles: `toggle` whenever the pointer reaches the top left corner of a monitor (as niri does). */
+  bindHotCorner(): void;
   /** The overview for `output` while open, else `null`. */
   compose(output: OutputInfo): CompositionRenderable | null;
   /** Swipes outside the overview; true when this one opens it. */
@@ -238,6 +242,9 @@ export function createOverview(options: OverviewOptions): Overview {
   let blurFade: PollHandle | null = null;
   /** Four fingers down on the desktop: `null` until they went one way. */
   let opening: { decided: boolean; ours: boolean } | null = null;
+
+  /** dotfiles: the pointer reached the hot corner and has not left it since. */
+  let inHotCorner = false;
 
   const touch = () => setRevision(revision.peek() + 1);
 
@@ -913,6 +920,56 @@ export function createOverview(options: OverviewOptions): Overview {
     );
   }
 
+  function toggle(output: string) {
+    const session = current.peek();
+    if (session && !session.leaving) {
+      leave(session, null);
+    } else {
+      open(output);
+    }
+  }
+
+  // ---- dotfiles: the hot corner.
+
+  /** Whether `at` (global) is within `size` of the top left corner of a monitor. */
+  function nearHotCorner(at: Point, size: number): boolean {
+    return COMPOSITOR.output.list.some((name) => {
+      const origin = COMPOSITOR.output.get(name)?.position;
+      return (
+        origin !== undefined &&
+        at.x >= origin.x &&
+        at.y >= origin.y &&
+        at.x < origin.x + size &&
+        at.y < origin.y + size
+      );
+    });
+  }
+
+  function leftHotCorner(at: Point) {
+    if (inHotCorner && !nearHotCorner(at, HOT_CORNER.size + HOT_CORNER.leaveMargin)) {
+      inHotCorner = false;
+    }
+  }
+
+  function bindHotCorner() {
+    // The compositor looks for the corner while the desktop is shown. It does
+    // not during an input grab, so `onPointerMotion` does that in the overview.
+    // `inHotCorner` is common to both: closing with the pointer in the corner
+    // must not open the overview again on the next motion there.
+    COMPOSITOR.pointer.bindHotCorner(
+      "overview",
+      "top-left",
+      (event) => {
+        if (!inHotCorner) {
+          inHotCorner = true;
+          toggle(event.outputName);
+        }
+      },
+      HOT_CORNER,
+    );
+    COMPOSITOR.event.onPointerMove((event) => leftHotCorner(event.position));
+  }
+
   // ---- Input.
 
   function stopInput(session: Session) {
@@ -1018,6 +1075,12 @@ export function createOverview(options: OverviewOptions): Overview {
         pan(session, size, press.last.x - event.position.x, press.last.y - event.position.y, event.timestamp, false);
       }
       press.last = event.position;
+      return;
+    }
+    leftHotCorner(event.position);
+    if (!inHotCorner && nearHotCorner(event.position, HOT_CORNER.size)) {
+      inHotCorner = true;
+      leave(session, null);
       return;
     }
     if (session.gesture) {
@@ -1355,14 +1418,8 @@ export function createOverview(options: OverviewOptions): Overview {
   }
 
   return {
-    toggle: (output) => {
-      const session = current.peek();
-      if (session && !session.leaving) {
-        leave(session, null);
-      } else {
-        open(output);
-      }
-    },
+    toggle,
+    bindHotCorner,
     compose,
     onGestureSwipe,
     blurSuspended,
