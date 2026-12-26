@@ -419,6 +419,22 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   上流のフローティングモード）。ホットリロードは前の状態を引き継ぐので、
   フローティングで保存されたワークスペースはフローティングのまま戻る。
   上流の `window-manager.ts` を取り込み直すときは `dotfiles:` の箇所を移植する。
+- オーバービュー (niri と同じく全ワークスペースを縦に並べて引いた視点) は
+  上流の既定の設定に含まれている。`src/overview.tsx` の `createOverview` を
+  `index.tsx` が `COMPOSITOR.rendering.composition` の最初に見る
+  (`OVERVIEW.compose(output) ?? WINDOW_SWITCHER.compose(output) ?? ...`)。
+  上流のキーは `Super+O` だが、このマシンの niri は `Mod+O` を scratchpad に
+  使っているので `Super+Shift+O` にしてある (`niri-binds.ts`)。4 本指スワイプ
+  でも開く。窓を選んで `Return` / クリックで移動、`Escape` / もう一度
+  `Super+Shift+O` / 窓の外をクリックで元の場所へ戻る。操作一覧は上流の
+  `docs/docs/configuration/default-config.md` の Overview。
+  検証はコントロールソケットのキー注入が使える:
+  `shoji_wm --key "Super+Shift+O"` (入れ子なら `SHOJIWM_SOCKET` を入れ子の
+  ソケット `/run/user/1000/shojiwm.wayland-2.sock` に向ける)。`--key` の
+  1 文字キーは大文字だと `resolve_chord` が Shift を足すので、Shift 無しの
+  バインドを試すときは小文字で書く (`Super+M` ではなく `Super+m`)。
+  入れ子の窓は実デスクトップに出るので、そこをクリックすると
+  「窓の外をクリック」扱いでオーバービューが閉じる。
 - `Super+Shift+R`（リロード）と `Super+Shift+Q`（終了）は ShojiWM 本体が持つ
   キーで上書きできない。niri の `Mod+Shift+R`（switch-preset-window-height）は
   使えない。

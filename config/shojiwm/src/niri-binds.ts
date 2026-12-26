@@ -15,6 +15,9 @@
 //   - Print / Alt+Print は niri の screenshot UI ではなく grim + slurp。
 //   - Mod+Shift+E / Ctrl+Alt+Delete は niri-logout.sh ではなく `shoji_wm --quit`
 //     (セッションスクリプトが graphical-session.target を止める)。
+//   - 一番上のワークスペースでの move-column-to-workspace-up (Mod+Shift+P など) は、
+//     上に新しいワークスペースを足してそこへ移す (niri では何も起きない)。
+//     移すカラムしか無いワークスペースでは何もしない。
 import { COMPOSITOR, type WaylandWindow } from "shoji_wm";
 import { type HybridWindowManager, WINDOW_STATE_RECT } from "./window-manager";
 
@@ -145,13 +148,26 @@ export function installNiriBinds(context: NiriBindsContext) {
   });
 
   // Mod+T / Mod+O: niri-scratchpad と同じ。無ければ起動 (window-rule で
-  // floating)、フォーカスがあれば隠し (最小化)、それ以外はいまの
-  // ワークスペースへ呼んでフォーカスする。
+  // floating)、フォーカスがあれば隠し (最小化)、それ以外はフォーカスのある
+  // ワークスペースへ呼び、画面内の一番前に出してフォーカスする (summonWindow)。
+  // 一度見つけた窓は id で覚えておく (題名が後で変わっても同じ窓を使う)。
+  // id が別の窓に使い回されたときに取り違えないよう、app-id も一緒に覚える。
+  const scratchpadIds = new Map<string, { id: string; appId: string | undefined }>();
   const scratchpad = (
     matches: (window: WaylandWindow) => boolean,
     command: string | string[],
   ) => () => {
-    const window = wm.listWindows().find(matches);
+    const key = JSON.stringify(command);
+    const windows = wm.listWindows();
+    const remembered = scratchpadIds.get(key);
+    const window =
+      windows.find(
+        (current) =>
+          current.id === remembered?.id && current.appId() === remembered.appId,
+      ) ?? windows.find(matches);
+    if (window) {
+      scratchpadIds.set(key, { id: window.id, appId: window.appId() });
+    }
     if (!window) {
       spawn(command);
       return;
@@ -160,10 +176,8 @@ export function installNiriBinds(context: NiriBindsContext) {
       window.minimize();
       return;
     }
-    if (!wm.isWindowOnCurrentWorkspace(window)) {
-      wm.moveWindowToCurrentWorkspace(window);
-    }
-    wm.activateWindowById(window.id);
+    // フォーカスのあるワークスペースへ移し、画面内の一番前に出してフォーカスする。
+    wm.summonWindow(window);
     broadcast();
   };
   bind(
@@ -332,6 +346,9 @@ export function installNiriBinds(context: NiriBindsContext) {
   bind("window-switcher", "Super+Tab", () =>
     context.openWindowSwitcher(wm.getCurrentMonitorName()),
   );
+  // オーバービュー。中身は上流の既定の設定のもの (src/overview.tsx)。上流は
+  // Super+O だが、niri の Mod+O に合わせて Super+O は emacs の scratchpad に
+  // してあるので、こちらは Super+Shift+O。
   bind("overview", "Super+Shift+O", () => context.toggleOverview(wm.getCurrentMonitorName()));
   bind("toggle-tiling-mode", "Super+S", after(() => wm.toggleCurrentWorkspaceTiling()));
   bind("toggle-maximize", "Super+M", () => wm.toggleFocusedWindowMaximize());
