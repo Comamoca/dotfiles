@@ -73,10 +73,37 @@ claude / codex / opencode / dsh などはプロファイル側の PATH にある
 `paseo` コマンド自身が自分のデーモンに繋がるよう、ユニットと
 `home.sessionVariables` の両方に `PASEO_HOST=127.0.0.1:16119` を入れてある。
 
+## jcode
+
+Paseo に組み込みの jcode プロバイダーは無いので、ACP のカスタムプロバイダー
+(`agents.providers.jcode`) として登録している。Paseo は `jcode acp` を起動し、
+それが Paseo 専用の jcode サーバー `jcode-paseo.service`
+(`/run/user/1000/jcode-paseo.sock`、既定モデル `claude-opus-5-6`) に繋がる。
+
+普段の TUI が使う共有サーバーには繋がない。新しいセッションの既定が共有サーバー側の
+プロバイダーになり、Claude のモデルを選んでも OpenRouter 互換側に送られて失敗した。
+`jcode acp` に `--provider` / `--model` を付けても変わらない (2026-12-26 実測)。
+
+activation は既存の `~/.paseo/config.json` を触らないので、既存環境には次で登録する。
+`agents.providers.jcode` を直接指定すると `config set` が失敗するため、
+`agents.providers` を丸ごと渡す (他のプロバイダー設定があれば一緒に書く)。
+
+```sh
+paseo daemon config set agents.providers '{"jcode":{"extends":"acp","label":"Jcode","description":"Jcode (ACP)","command":["/home/coma/.jcode/builds/stable/jcode","--socket","/run/user/1000/jcode-paseo.sock","acp"],"additionalModels":[{"id":"claude-opus-5-6","label":"Claude Opus 5.6","isDefault":true}]}}'
+```
+
+使うときは Web UI でプロバイダーに Jcode を選ぶか、CLI で次のように実行する。
+
+```sh
+paseo run --provider jcode "テストを実行して"
+```
+
+jcode を更新したら `systemctl --user restart jcode-paseo` で反映する。
+
 ## 確認
 
 ```sh
-systemctl --user status paseo
+systemctl --user status paseo jcode-paseo
 journalctl --user -u paseo -n 50
 curl -sI http://127.0.0.1:16119/
 paseo daemon status

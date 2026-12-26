@@ -42,6 +42,13 @@
 #   おく (home.sessionVariables)。systemd のサービス環境には継承されないため、
 #   ユニットの Environment にも同じ値を入れる (デーモンが起動するエージェントの
 #   `paseo` コマンドが自分のデーモンに繋がるように)。
+# - jcode: 上流に組み込みが無いので ACP のカスタムプロバイダーとして登録する
+#   (agents.providers.jcode)。`jcode acp` は jcode サーバーに繋ぐだけで、
+#   `acp` に付けた --provider / --model は効かない。普段の TUI が使う共有サーバー
+#   (jcode.sock) に繋ぐと、新しいセッションの既定が共有サーバー側の
+#   プロバイダーになり、Claude のモデルを選んでも OpenRouter 互換側に送られて
+#   失敗した (2026-12-26 実測)。そのため Claude を既定にした専用サーバー
+#   jcode-paseo.service を別ソケットで常駐させ、そこへ繋ぐ。
 let
   home = config.home.homeDirectory;
 
@@ -50,7 +57,15 @@ let
 
   dataDir = "${home}/.paseo";
 
+  # サーバーと `jcode acp` は同じバイナリにする。~/.local/bin/jcode は開発ビルドで
+  # 頻繁に差し替わるので、jcode 自身が管理する stable を使う。
+  jcodeBin = "${home}/.jcode/builds/stable/jcode";
+  jcodeModel = "claude-opus-5-6";
+  # Paseo の config.json は変数を展開しないので絶対パスで書く (uid 1000 固定)。
+  jcodeSocket = "/run/user/1000/jcode-paseo.sock";
+
   # 初回だけ置く config.json。既存ファイルは Paseo 側の変更を残すため触らない。
+  # 既存環境へのプロバイダー追加は docs/paseo.md の手順で行う。
   defaultConfig = (pkgs.formats.json { }).generate "paseo-config.json" {
     "$schema" = "https://paseo.sh/schemas/paseo.config.v1.json";
     version = 1;
@@ -62,6 +77,24 @@ let
       webUi.enabled = true;
       dictation.enabled = false;
       voiceMode.enabled = false;
+    };
+    agents.providers.jcode = {
+      extends = "acp";
+      label = "Jcode";
+      description = "Jcode (ACP)";
+      command = [
+        jcodeBin
+        "--socket"
+        jcodeSocket
+        "acp"
+      ];
+      additionalModels = [
+        {
+          id = jcodeModel;
+          label = "Claude Opus 5.6";
+          isDefault = true;
+        }
+      ];
     };
   };
 in
@@ -78,6 +111,29 @@ in
       $DRY_RUN_CMD install -m 0600 ${defaultConfig} "${dataDir}/config.json"
     fi
   '';
+
+  # Paseo 専用の jcode サーバー。普段の TUI の共有サーバーとは別プロセス。
+  systemd.user.services.jcode-paseo = {
+    Unit = {
+      Description = "Jcode server for Paseo (${jcodeSocket})";
+      After = [ "network-online.target" ];
+      Wants = [ "network-online.target" ];
+      # switch で実行中のエージェントを落とさない。
+      X-SwitchMethod = "keep-old";
+    };
+    Service = {
+      Type = "simple";
+      ExecStart = "${jcodeBin} --socket ${jcodeSocket} --no-update --provider claude --model ${jcodeModel} serve --server-name paseo";
+      WorkingDirectory = home;
+      Environment = [
+        "PATH=${home}/.bin:${home}/.local/bin:${config.home.profileDirectory}/bin:/run/wrappers/bin:/run/current-system/sw/bin:/usr/bin:/bin"
+      ];
+      Restart = "always";
+      RestartSec = 5;
+      LimitNOFILE = 65536;
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
 
   systemd.user.services.paseo = {
     Unit = {

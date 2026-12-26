@@ -527,6 +527,10 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   しない。activation はファイルが無いときだけ実体として置く。待ち受けと Web UI
   の有効化はユニットの環境変数 (`PASEO_LISTEN` / `PASEO_WEB_UI_ENABLED`) でも
   渡してあるので、設定ファイルが既定値のままでも 16119 で上がる。
+- Paseo からの jcode は ACP のカスタムプロバイダー (`agents.providers.jcode`)。
+  専用サーバー `jcode-paseo.service` (`/run/user/1000/jcode-paseo.sock`、Claude 既定)
+  に繋ぐ。TUI の共有サーバー (`jcode.sock`) に向けると別プロバイダーに送られて
+  失敗する。
 - 詳細は `docs/paseo.md`。
 
 ### Firefox enterprise policy（Browser Agent Bridge の自動無効化防止）
