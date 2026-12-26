@@ -79,9 +79,11 @@ const ROW_GAP = 0.08;
 /**
  * dotfiles: added between neighbouring windows of a tiled workspace, on screen
  * at `OVERVIEW_ZOOM` (their own gap shrinks with the view, and the frame around
- * the picked one would lie on its neighbours).
+ * the picked one would lie on its neighbours). Between columns a share of the
+ * screen's width, between the windows stacked in one logical pixels.
  */
-const WINDOW_GAP = 24;
+const COLUMN_GAP = 0.03;
+const STACK_GAP = 24;
 /** Room around each window's texture for its shadow. */
 const MARGIN = 48;
 /** The selection frame: its width, its distance from the window, its glow. */
@@ -303,7 +305,7 @@ export function createOverview(options: OverviewOptions): Overview {
    * column's. Floating windows stay. True while windows still move.
    */
   function stepSpread(session: Session, size: Size, dt: number): boolean {
-    const gap = WINDOW_GAP / OVERVIEW_ZOOM;
+    const columnGap = (COLUMN_GAP * size.width) / OVERVIEW_ZOOM;
     const left = COMPOSITOR.output.get(session.output)?.position.x ?? 0;
     const next: Session["spread"] = new Map();
     let moving = false;
@@ -329,9 +331,9 @@ export function createOverview(options: OverviewOptions): Overview {
       const middle = seen.reduce((sum, index) => sum + index, 0) / Math.max(1, seen.length);
       columns.forEach((column, index) => {
         // A tall stack shares the room, or it would reach the next workspace.
-        const stackGap = gap / Math.max(1, column.length - 1);
+        const stackGap = STACK_GAP / OVERVIEW_ZOOM / Math.max(1, column.length - 1);
         column.forEach((window, place) => {
-          const x = (index - middle) * gap;
+          const x = (index - middle) * columnGap;
           const y = (place - (column.length - 1) / 2) * stackGap;
           const spread = session.spread.get(window.id) ?? {
             x: new SpringValue(x, SPATIAL_DEFAULT, 0.05),
