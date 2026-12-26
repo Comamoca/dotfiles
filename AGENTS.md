@@ -445,6 +445,11 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   (= オーバービュー表示中) はコンポジタが領域を判定しないので、閉じる側は
   `onPointerMotion` で判定している。全画面の窓の上とボタンを押している間は
   開かない。niri と違い、ドラッグ＆ドロップ中も開かない。
+- オーバービューの窓の間隔は `overview.tsx` の `WINDOW_GAP` (`dotfiles:` の箇所、
+  画面上の px) で決める。タイルの隙間 (`TILE_GAP`) の縮小分に足す値で、
+  ズームに応じて 0 になるので、閉じた後の実際の配置は変わらない。
+  縦積みのカラムは、隣のワークスペースに届かないようこの幅を窓の数で分け合う。
+  フローティングの窓は動かさない。
 - `Super+Shift+R`（リロード）と `Super+Shift+Q`（終了）は ShojiWM 本体が持つ
   キーで上書きできない。niri の `Mod+Shift+R`（switch-preset-window-height）は
   使えない。

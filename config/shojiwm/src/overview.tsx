@@ -76,6 +76,12 @@ const MIN_ZOOM = 0.2;
 const ENTER_ZOOM = 0.8;
 /** Between two workspaces, as a share of the screen's height. */
 const ROW_GAP = 0.08;
+/**
+ * dotfiles: added between neighbouring windows of a tiled workspace, on screen
+ * at `OVERVIEW_ZOOM` (their own gap shrinks with the view, and the frame around
+ * the picked one would lie on its neighbours).
+ */
+const WINDOW_GAP = 24;
 /** Room around each window's texture for its shadow. */
 const MARGIN = 48;
 /** The selection frame: its width, its distance from the window, its glow. */
@@ -186,6 +192,8 @@ interface Session {
   rows: Row[];
   home: Workspace;
   cards: Map<string, Card>;
+  /** dotfiles: how far each tiled window moves away from its neighbours (world, at `OVERVIEW_ZOOM`). */
+  spread: Map<string, { x: SpringValue; y: SpringValue }>;
   camera: { x: SpringValue; y: SpringValue; zoom: SpringValue };
   /** Which axes glide on after a flick. */
   coasting: { x: boolean; y: boolean };
@@ -266,19 +274,79 @@ export function createOverview(options: OverviewOptions): Overview {
     };
   }
 
-  function worldRect(session: Session, target: Target, size: Size): Rect {
+  /** `zoom`: how close the view is, for the room between windows (none on the desktop). */
+  function worldRect(
+    session: Session,
+    target: Target,
+    size: Size,
+    zoom = session.camera.zoom.value,
+  ): Rect {
     if (!target.window) {
       return { x: 0, y: target.row.y, ...size };
     }
     const origin = COMPOSITOR.output.get(session.output)?.position ?? { x: 0, y: 0 };
     const rect = rectOf(target.window);
     const card = session.cards.get(target.window.id);
+    const spread = session.spread.get(target.window.id);
+    const apart = Math.min(1, Math.max(0, (1 - zoom) / (1 - OVERVIEW_ZOOM)));
     return {
-      x: rect.x - origin.x + (card?.shiftX.value ?? 0),
-      y: rect.y - origin.y + target.row.y + (card?.shiftY.value ?? 0),
+      x: rect.x - origin.x + (card?.shiftX.value ?? 0) + (spread?.x.value ?? 0) * apart,
+      y: rect.y - origin.y + target.row.y + (card?.shiftY.value ?? 0) + (spread?.y.value ?? 0) * apart,
       width: rect.width,
       height: rect.height,
     };
+  }
+
+  /**
+   * dotfiles: moves the columns of each tiled workspace apart, about the middle
+   * of those on its screen, and the windows stacked in a column about the
+   * column's. Floating windows stay. True while windows still move.
+   */
+  function stepSpread(session: Session, size: Size, dt: number): boolean {
+    const gap = WINDOW_GAP / OVERVIEW_ZOOM;
+    const left = COMPOSITOR.output.get(session.output)?.position.x ?? 0;
+    const next: Session["spread"] = new Map();
+    let moving = false;
+    for (const row of session.rows) {
+      const { workspace } = row;
+      const tiles = workspace.isTiled
+        ? shownWindows(row).filter((window) => workspace.shouldTile(window))
+        : [];
+      const columns: WaylandWindow[][] = [];
+      for (const window of tiles) {
+        if (!columns.some((column) => column.includes(window))) {
+          columns.push(workspace.columnMembersOf(window));
+        }
+      }
+      const fromMiddle = columns.map(([head]) => {
+        const rect = rectOf(head);
+        return rect.x + rect.width / 2 - left - size.width / 2;
+      });
+      const closest = Math.min(...fromMiddle.map(Math.abs));
+      const seen = [...fromMiddle.keys()].filter(
+        (index) => Math.abs(fromMiddle[index]) <= Math.max(closest, size.width / 2),
+      );
+      const middle = seen.reduce((sum, index) => sum + index, 0) / Math.max(1, seen.length);
+      columns.forEach((column, index) => {
+        // A tall stack shares the room, or it would reach the next workspace.
+        const stackGap = gap / Math.max(1, column.length - 1);
+        column.forEach((window, place) => {
+          const x = (index - middle) * gap;
+          const y = (place - (column.length - 1) / 2) * stackGap;
+          const spread = session.spread.get(window.id) ?? {
+            x: new SpringValue(x, SPATIAL_DEFAULT, 0.05),
+            y: new SpringValue(y, SPATIAL_DEFAULT, 0.05),
+          };
+          spread.x.to(x);
+          spread.y.to(y);
+          moving = spread.x.step(dt) || moving;
+          moving = spread.y.step(dt) || moving;
+          next.set(window.id, spread);
+        });
+      });
+    }
+    session.spread = next;
+    return moving;
   }
 
   function shownWindows(row: Row): WaylandWindow[] {
@@ -346,7 +414,7 @@ export function createOverview(options: OverviewOptions): Overview {
     let right = size.width;
     for (const row of session.rows) {
       for (const window of shownWindows(row)) {
-        const rect = worldRect(session, { row, window }, size);
+        const rect = worldRect(session, { row, window }, size, zoom);
         left = Math.min(left, rect.x - FOLLOW_MARGIN / zoom);
         right = Math.max(right, rect.x + rect.width + FOLLOW_MARGIN / zoom);
       }
@@ -410,7 +478,7 @@ export function createOverview(options: OverviewOptions): Overview {
       next.y = session.selected.row.y + size.height / 2;
     }
     if (session.selected.window) {
-      const rect = toScreen(ahead, size, worldRect(session, session.selected, size));
+      const rect = toScreen(ahead, size, worldRect(session, session.selected, size, ahead.zoom));
       const before = FOLLOW_MARGIN - rect.x;
       const after = rect.x + rect.width - (size.width - FOLLOW_MARGIN);
       if (before > 0 && after > 0) {
@@ -604,6 +672,7 @@ export function createOverview(options: OverviewOptions): Overview {
 
     dropClosed(session, size);
     let moving = stepCamera(session, size, dt);
+    moving = stepSpread(session, size, dt) || moving;
     for (const row of session.rows) {
       if (nowMs >= row.startAtMs) {
         row.appear.to(1);
@@ -761,6 +830,7 @@ export function createOverview(options: OverviewOptions): Overview {
       rows,
       home,
       cards: new Map(),
+      spread: new Map(),
       camera: {
         x: new SpringValue(start.x, SPATIAL_DEFAULT, 0.05),
         y: new SpringValue(start.y, SPATIAL_DEFAULT, 0.05),
@@ -795,6 +865,7 @@ export function createOverview(options: OverviewOptions): Overview {
       windows.find((window) => window.isFocused()) ??
       wm.listWindowsByRecentUse().find((window) => windows.includes(window));
     session.selected = { row: homeRow, window: picked ?? null };
+    stepSpread(session, size, 0);
     aimFrame(session, size, true);
     // What is on screen now is drawn from the first frame on, as it is.
     for (const window of windows) {
