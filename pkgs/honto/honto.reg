@@ -1,0 +1,19 @@
+Windows Registry Editor Version 5.00
+
+[HKEY_LOCAL_MACHINE\Software\Wow6432Node\DNP\honto]
+"InstallPath"="C:\\Program Files (x86)\\honto\\"
+"VerVal"="@version@"
+
+[HKEY_CURRENT_USER\Software\Wine\Fonts\Replacements]
+"Meiryo"="BIZ UDPGothic"
+"メイリオ"="BIZ UDPGothic"
+"Meiryo UI"="BIZ UDPGothic"
+"MS UI Gothic"="BIZ UDPGothic"
+"MS PGothic"="BIZ UDPGothic"
+"ＭＳ Ｐゴシック"="BIZ UDPGothic"
+"MS Gothic"="BIZ UDGothic"
+"ＭＳ ゴシック"="BIZ UDGothic"
+"MS Mincho"="IPAexMincho"
+"ＭＳ 明朝"="IPAexMincho"
+"MS PMincho"="IPAexMincho"
+"ＭＳ Ｐ明朝"="IPAexMincho"

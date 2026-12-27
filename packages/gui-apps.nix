@@ -22,4 +22,7 @@ with pkgs;
   gnome-pomodoro
   termshot
   immersed
+
+  # 電子書籍 (Windows 版 honto ビューアを Wine で動かす)
+  (import ../pkgs/honto { inherit pkgs; })
 ]
