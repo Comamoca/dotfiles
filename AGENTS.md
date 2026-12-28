@@ -537,15 +537,20 @@ only from the `DSH_PERMISSION_MODE` environment variable in
 - 2026-12-28 20 時ごろ、ShojiWM のメインスレッドが止まり、描画も入力も新規の
   Wayland 接続も受け付けなくなった。稼働中の版（`2e04dd5`）には、ポップアップの
   グラブが終わるときに `focus_changed` がポインタの mutex を二重に取って固まる
-  バグがあり、症状が一致する（上流 PR #252）。root が無くバックトレースは
-  取れなかったので、これが原因だという断定はできていない。
+  バグがある（上流 PR #252）。`kill -ABRT` で残した coredump のスタックで確認済み:
+  `tablet_pointer_motion` → `PointerHandle::motion` → `PopupPointerGrab::unset` →
+  `focus_changed` → `PointerHandle::current_location` の mutex 待ち。ペンの移動で
+  起きたが、マウスの移動でも同じ経路を通る。
 - 修正は `pkgs/shojiwm/popup-ungrab-deadlock.patch` で当てている。`shojiwm` の
   input を `05edb9a1` 以降に上げたら、パッチと `pkgs/shojiwm/default.nix` の行を消す。
 - 見分け方: SSH で入り、`/proc/<pid>/status` の `voluntary_ctxt_switches` を
   数秒おきに 2 回読む。増えなければコンポジタが止まっている。`grim` も返ってこない。
   Krita などのアプリは生きているので、アプリ側の故障と間違えない。
 - 復旧: 自然には戻らない。`kill -ABRT <pid>` でセッションを終わらせると SDDM に戻る
-  （セッション内のアプリは閉じる）。`coredumpctl` に記録が残れば原因を確かめられる。
+  （セッション内のアプリは閉じる）。スタックは `coredumpctl info <pid>` で見る。
+  このとき `shojiwm-systemd-session` の後始末は走らなかったので、次のログイン前に
+  `shojiwm-session.target` の stop と、`shojiwm.nix` の `activationEnvKeys` の
+  `unset-environment` を手で行う。
   Krita は固まった後も自動保存を続けるので、先に `.<名前>.kra-autosave.kra` を
   コピーしておく。
 
