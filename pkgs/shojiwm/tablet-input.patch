@@ -1,5 +1,4 @@
 diff --git a/src/shojiwm_lib/src/input.rs b/src/shojiwm_lib/src/input.rs
-index 8823a24..7ff269b 100644
 --- a/src/shojiwm_lib/src/input.rs
 +++ b/src/shojiwm_lib/src/input.rs
 @@ -1,10 +1,13 @@
@@ -18,7 +17,7 @@ index 8823a24..7ff269b 100644
          },
          session::Session,
      },
-@@ -15,6 +18,15 @@ use smithay::{
+@@ -15,6 +18,15 @@
              AxisFrame, ButtonEvent, ClickGrab, CursorIcon, GrabStartData as PointerGrabStartData,
              MotionEvent, RelativeMotionEvent,
          },
@@ -34,7 +33,7 @@ index 8823a24..7ff269b 100644
      },
      reexports::{
          wayland_protocols::xdg::shell::server::xdg_toplevel,
-@@ -1284,6 +1296,13 @@ impl ShojiWM {
+@@ -1284,6 +1296,13 @@
                  let device_id = device.id();
                  self.consumed_pointer_buttons
                      .retain(|(id, _)| id != &device_id);
@@ -48,7 +47,7 @@ index 8823a24..7ff269b 100644
              }
              InputEvent::Keyboard { event, .. } => {
                  let device = event.device();
-@@ -2761,10 +2780,28 @@ impl ShojiWM {
+@@ -2761,10 +2780,28 @@
                  self.dispatch_gesture_pinch(phase, u64::from(event.time_msec()), 0.0, 0.0, 0.0);
                  self.runtime_gesture_pinch = None;
              }
@@ -81,7 +80,7 @@ index 8823a24..7ff269b 100644
              }
              InputEvent::SwitchToggle { event } => {
                  if event.switch() == Some(Switch::Lid) {
-@@ -2775,6 +2812,182 @@ impl ShojiWM {
+@@ -2775,6 +2812,238 @@
          }
      }
  
@@ -226,20 +225,76 @@ index 8823a24..7ff269b 100644
 +
 +    fn on_tablet_tool_tip<I: InputBackend>(&mut self, event: &I::TabletToolTipEvent) {
 +        let time = event.time_msec();
-+        let serial = SERIAL_COUNTER.next_serial();
++        let tip_state = event.tip_state();
 +        let tablet_seat = self.seat.tablet_seat();
-+        let Some(tool) = tablet_seat.get_tool(&event.tool()) else {
++        if let Some(tool) = tablet_seat.get_tool(&event.tool()) {
++            let serial = SERIAL_COUNTER.next_serial();
++            match tip_state {
++                TabletToolTipState::Down => {
++                    tool.down(self, &TabletDownEvent { serial, time });
++                }
++                TabletToolTipState::Up => {
++                    tool.up(self, &TabletUpEvent { serial, time });
++                }
++            }
++            tool.frame(self, time);
++        }
++        let state = match tip_state {
++            TabletToolTipState::Down => ButtonState::Pressed,
++            TabletToolTipState::Up => ButtonState::Released,
++        };
++        self.tablet_tip_pointer_button(state, time);
++    }
++
++    /// ペン先のタップをポインタの左ボタンとしても配送する。
++    ///
++    /// zwp_tablet_v2 の tip だけでは、Qt のようなクライアントはキャンバス
++    /// (QTabletEvent) にしか反応せず、ボタンやメニューのクリックは wl_pointer の
++    /// button を待つので何も起きない。wlroots 系のコンポジタも tip を BTN_LEFT に
++    /// 変換してポインタへ流しているので、同じように扱う。
++    fn tablet_tip_pointer_button(&mut self, state: ButtonState, time_msec: u32) {
++        let Some(pointer) = self.seat.get_pointer() else {
 +            return;
 +        };
-+        match event.tip_state() {
-+            TabletToolTipState::Down => {
-+                tool.down(self, &TabletDownEvent { serial, time });
-+            }
-+            TabletToolTipState::Up => {
-+                tool.up(self, &TabletUpEvent { serial, time });
++        let serial = SERIAL_COUNTER.next_serial();
++        if state == ButtonState::Pressed && !pointer.is_grabbed() {
++            let pos = pointer.current_location();
++            self.pointer_contents = self.pointer_contents_at(pos);
++            if let Some(layer) = self.pointer_contents.layer.clone() {
++                if layer.can_receive_keyboard_focus() {
++                    self.focus_layer_surface_if_on_demand(Some(layer));
++                    self.update_keyboard_focus(serial);
++                }
++            } else if let Some((window, _)) = self
++                .window_under_transformed(LogicalPoint::new(pos.x.floor() as i32, pos.y.floor() as i32))
++                .map(|(window, _)| (window.clone(), ()))
++                && self.pointer_allows_window_interaction(
++                    self.pointer_contents
++                        .surface
++                        .as_ref()
++                        .map(|(surface, _)| surface),
++                    &window,
++                )
++            {
++                let focus_surface = self
++                    .pointer_contents
++                    .surface
++                    .as_ref()
++                    .map(|(surface, _)| surface.clone());
++                self.focus_window_at_surface(&window, focus_surface.as_ref(), serial);
 +            }
 +        }
-+        tool.frame(self, time);
++        pointer.button(
++            self,
++            &ButtonEvent {
++                button: 272,
++                state,
++                serial,
++                time: time_msec,
++            },
++        );
++        pointer.frame(self);
++        self.schedule_redraw();
 +    }
 +
 +    fn on_tablet_tool_button<I: InputBackend>(&mut self, event: &I::TabletToolButtonEvent) {
@@ -265,10 +320,9 @@ index 8823a24..7ff269b 100644
          for runtime_action in actions {
              if matches!(
 diff --git a/src/shojiwm_lib/src/state.rs b/src/shojiwm_lib/src/state.rs
-index 17e5104..697e945 100644
 --- a/src/shojiwm_lib/src/state.rs
 +++ b/src/shojiwm_lib/src/state.rs
-@@ -1797,6 +1797,9 @@ impl ShojiWM {
+@@ -1797,6 +1797,9 @@
          crate::protocols::virtual_keyboard::VirtualKeyboardManagerState::new::<Self>(&dh);
          RelativePointerManagerState::new::<Self>(&dh);
          PointerConstraintsState::new::<Self>(&dh);
