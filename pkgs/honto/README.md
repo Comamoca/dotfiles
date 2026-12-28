@@ -41,3 +41,11 @@ honto のメッセージ (ログイン失敗など) は親の窓より小さい�
 ShojiWM では `config/shojiwm/src/window-manager.ts` の `raiseWithTransients` が、
 親にフォーカスが移ったときに子のダイアログを前に出す。隠れているかどうかは
 `xprop -root _NET_CLIENT_LIST_STACKING` (後ろほど手前) で分かる。
+
+## 窓の左上だけ表示されて残りが黒いとき
+
+honto は角丸のために窓を切り抜いている (`SetWindowRgn`)。Wine 11.0 の既定の描画
+では、窓の大きさが変わっても X 側の切り抜きが古い大きさ (1024x700) のまま残る。
+`honto.reg` の `ClientSideGraphics=N` で避けている。Wine を上げたときに外せるかは、
+この値を消してから本棚を大きなタイルや最大化にして確かめる。
+切り抜きの大きさは `xwininfo -shape` で分かる。

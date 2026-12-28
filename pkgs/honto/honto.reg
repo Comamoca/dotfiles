@@ -17,3 +17,8 @@ Windows Registry Editor Version 5.00
 "ＭＳ 明朝"="IPAexMincho"
 "MS PMincho"="IPAexMincho"
 "ＭＳ Ｐ明朝"="IPAexMincho"
+
+; 既定 (Y) だと、窓の大きさが変わったときに X 側の切り抜き (角丸の SetWindowRgn) が
+; 古い大きさのまま残り、本棚の左上 1024x700 より外が黒くなる (Wine 11.0)
+[HKEY_CURRENT_USER\Software\Wine\X11 Driver]
+"ClientSideGraphics"="N"
