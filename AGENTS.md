@@ -517,7 +517,9 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   パッチは (1) `TabletManagerState::new` の登録、(2) `DeviceAdded` /
   `DeviceRemoved` での `add_wp_tablet` / `remove_tablet`、(3)
   `TabletToolProximity` / `Axis` / `Tip` / `Button` の seat への配送、(4)
-  座標変換と pointer 追従（カーソルと XWayland 用）。ペンの座標は全画面の
+  座標変換と pointer 追従（カーソルと XWayland 用）、(5) ペン先の tip を
+  `BTN_LEFT` の `wl_pointer` button としても配送（押したウィンドウへ
+  キーボードフォーカスも移す）。ペンの座標は全画面の
   `output_layout_bounds` ではなく**カーソルが今ある出力 1 枚**に割り当てるので、
   ペンを当ててもカーソルとフォーカスは別の画面へ移らない（出力の移動はマウスで行う）。
   `pkgs/shojiwm/default.nix` は上流 `nix/package.nix` の結果に
@@ -525,8 +527,10 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   `xwayland` 上書きが通る）。ビルドは nixbuild.net で 15 分。
   上流が対応したら `programs.shojiwm.package` の行と `pkgs/shojiwm/` を消す。
   制限: tablet pad (`zwp_tablet_pad_v2`) は smithay 0.7 に pad イベント型が無いので
-  未対応（ExpressKeys は input-remapper 経由のまま）。ペン先タップでの
-  キーボードフォーカス切り替えも未実装。
+  未対応（ExpressKeys は input-remapper 経由のまま）。
+  (5) が無いと、Qt (Krita) はキャンバスの描画 (`QTabletEvent`) にしか反応せず、
+  レイヤードッカーの `+` やメニューのクリックは `wl_pointer` の button を待つので
+  何も起きない（描けるのにボタンだけ押せない状態になる）。
 
 #### クリップボード（2026-12-28 実測）
 
