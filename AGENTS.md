@@ -532,6 +532,23 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   レイヤードッカーの `+` やメニューのクリックは `wl_pointer` の button を待つので
   何も起きない（描けるのにボタンだけ押せない状態になる）。
 
+#### 画面全体が固まったとき（2026-12-28 実測）
+
+- 2026-12-28 20 時ごろ、ShojiWM のメインスレッドが止まり、描画も入力も新規の
+  Wayland 接続も受け付けなくなった。稼働中の版（`2e04dd5`）には、ポップアップの
+  グラブが終わるときに `focus_changed` がポインタの mutex を二重に取って固まる
+  バグがあり、症状が一致する（上流 PR #252）。root が無くバックトレースは
+  取れなかったので、これが原因だという断定はできていない。
+- 修正は `pkgs/shojiwm/popup-ungrab-deadlock.patch` で当てている。`shojiwm` の
+  input を `05edb9a1` 以降に上げたら、パッチと `pkgs/shojiwm/default.nix` の行を消す。
+- 見分け方: SSH で入り、`/proc/<pid>/status` の `voluntary_ctxt_switches` を
+  数秒おきに 2 回読む。増えなければコンポジタが止まっている。`grim` も返ってこない。
+  Krita などのアプリは生きているので、アプリ側の故障と間違えない。
+- 復旧: 自然には戻らない。`kill -ABRT <pid>` でセッションを終わらせると SDDM に戻る
+  （セッション内のアプリは閉じる）。`coredumpctl` に記録が残れば原因を確かめられる。
+  Krita は固まった後も自動保存を続けるので、先に `.<名前>.kra-autosave.kra` を
+  コピーしておく。
+
 #### クリップボード（2026-12-28 実測）
 
 - Wayland 同士のコピー＆ペーストは動く。`wl-copy` で入れた内容を Firefox に
