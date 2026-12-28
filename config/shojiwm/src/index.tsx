@@ -26,6 +26,7 @@ import { createOverview } from "./overview";
 import { installDragAndDrop } from "./drag-and-drop";
 import { bindLidPolicy } from "./lid-policy";
 import { createWindowComposition, windowStackOrder } from "./window-composition";
+import { isHiddenWindow } from "./hidden-windows";
 import {
   captionButtonAt,
   decorationPolicy,
@@ -742,14 +743,23 @@ COMPOSITOR.rendering.surfacePolicy = (surface) => {
 };
 
 COMPOSITOR.event.onOpen((window) => {
+  if (isHiddenWindow(window)) {
+    return;
+  }
   HYBRID_WINDOW_MANAGER.onOpen(window);
 });
 
 COMPOSITOR.event.onInitialConfigure((window) => {
+  if (isHiddenWindow(window)) {
+    return;
+  }
   HYBRID_WINDOW_MANAGER.onInitialConfigure(window);
 });
 
 COMPOSITOR.event.onFirstCommit((window) => {
+  if (isHiddenWindow(window)) {
+    return;
+  }
   HYBRID_WINDOW_MANAGER.onFirstCommit(window);
   scheduleWorkspaceBroadcast();
 });
@@ -765,6 +775,9 @@ COMPOSITOR.event.onClose((window) => {
 });
 
 COMPOSITOR.event.onFocus((window, focused) => {
+  if (isHiddenWindow(window)) {
+    return;
+  }
   HYBRID_WINDOW_MANAGER.onFocus(window, focused);
   if (focused) {
     HYBRID_WINDOW_MANAGER.recordFocus(window.id);

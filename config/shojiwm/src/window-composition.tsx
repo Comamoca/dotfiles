@@ -28,6 +28,7 @@ import {
 import type { WindowSwitcher } from "./window-switcher";
 import { Md3Frame, Md3Rim, usesClientDecoration } from "./md3e/decoration";
 import { color } from "./md3e/theme";
+import { isHiddenWindow } from "./hidden-windows";
 
 export const FULLSCREEN_Z_INDEX = 2_000_000_000;
 const FLOATING_WINDOW_Z_INDEX_BASE = 1_500_000_000;
@@ -78,6 +79,14 @@ export function createWindowComposition(
   switcher: Pick<WindowSwitcher, "blurSuspended" | "isSelected">,
 ): (window: WaylandWindow) => CompositionRenderable {
   return (window) => {
+    if (isHiddenWindow(window)) {
+      return (
+        <ManagedWindow visible={false} idle={true} interactive={false}>
+          <ClientWindow />
+        </ManagedWindow>
+      );
+    }
+
     const workspaceVisible = window.state[WINDOW_STATE_WORKSPACE_VISIBLE];
     const workspaceOffsetY = window.state[WINDOW_STATE_WORKSPACE_OFFSET_Y];
     const tileDragging = window.state[WINDOW_STATE_TILE_DRAGGING];

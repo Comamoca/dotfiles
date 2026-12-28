@@ -376,6 +376,24 @@ window-rule {
     open-floating true
 }
 
+// honto (Wine): ダイアログの影だけを描く窓。niri の枠が付いて本体の後ろに
+// 余計な窓が見えるので、透明にして飾りも付けない (niri は窓を隠せない)
+window-rule {
+    match app-id=r#"^bookshelf\.exe$"# title=r#"^ShadowDialog$"#
+    open-floating true
+    open-focused false
+    opacity 0.0
+    focus-ring {
+        off
+    }
+    border {
+        off
+    }
+    shadow {
+        off
+    }
+}
+
 // Android Emulator: フローティングウィンドウとして表示
 // メイン画面とサイドバー両方をfloatingにする
 window-rule {
