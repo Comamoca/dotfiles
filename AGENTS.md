@@ -517,7 +517,9 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   パッチは (1) `TabletManagerState::new` の登録、(2) `DeviceAdded` /
   `DeviceRemoved` での `add_wp_tablet` / `remove_tablet`、(3)
   `TabletToolProximity` / `Axis` / `Tip` / `Button` の seat への配送、(4)
-  `output_layout_bounds` 基準の座標変換と pointer 追従（カーソルと XWayland 用）。
+  座標変換と pointer 追従（カーソルと XWayland 用）。ペンの座標は全画面の
+  `output_layout_bounds` ではなく**カーソルが今ある出力 1 枚**に割り当てるので、
+  ペンを当ててもカーソルとフォーカスは別の画面へ移らない（出力の移動はマウスで行う）。
   `pkgs/shojiwm/default.nix` は上流 `nix/package.nix` の結果に
   `overrideAttrs` でパッチを足すだけで、`.override` を保つ（上流モジュールの
   `xwayland` 上書きが通る）。ビルドは nixbuild.net で 15 分。
