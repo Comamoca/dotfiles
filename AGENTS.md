@@ -522,6 +522,13 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   キーボードフォーカスも移す）。ペンの座標は全画面の
   `output_layout_bounds` ではなく**カーソルが今ある出力 1 枚**に割り当てるので、
   ペンを当ててもカーソルとフォーカスは別の画面へ移らない（出力の移動はマウスで行う）。
+  描いている間は始めた出力とウィンドウに留まり、またいだ窓へフォーカスは移らない。
+  画面ロックと入力グラブ（オーバービューなど）はストロークを終わらせ、その間の
+  ペンは窓に届かない（グラブ中のタップは config の `onPointerButton` に届く）。
+- パッチの元は ShojiWM の `feat/tablet-input` ブランチ。パッチを直接書き換えず、
+  ブランチを直して `git diff d869cda -- src/shojiwm_lib/src` を flake.lock の rev に
+  当て直して作る。ブランチには回帰テスト（`src/shojiwm_rs/tests/tablet_*.rs`）と
+  Quint のモデル（`specs/quint/`、`check.sh` で検査）がある。
   `pkgs/shojiwm/default.nix` は上流 `nix/package.nix` の結果に
   `overrideAttrs` でパッチを足すだけで、`.override` を保つ（上流モジュールの
   `xwayland` 上書きが通る）。ビルドは nixbuild.net で 15 分。
