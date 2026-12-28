@@ -33,3 +33,11 @@ honto は 1 アカウント 5 台までなので、作り直すと別の端末�
   4.8 を入れるので 5 分ほどかかる。先に済ませるには `honto --setup`。
 - フォントはメイリオと MS ゴシック系を BIZ UD ゴシック、MS 明朝系を IPAex 明朝に
   置き換えている (`honto.reg`)。
+
+## 入力を受け付けなくなったとき
+
+honto のメッセージ (ログイン失敗など) は親の窓より小さいモーダルで、閉じるまで
+親は入力を受け付けない。親の真後ろに隠れると固まったように見える。
+ShojiWM では `config/shojiwm/src/window-manager.ts` の `raiseWithTransients` が、
+親にフォーカスが移ったときに子のダイアログを前に出す。隠れているかどうかは
+`xprop -root _NET_CLIENT_LIST_STACKING` (後ろほど手前) で分かる。
