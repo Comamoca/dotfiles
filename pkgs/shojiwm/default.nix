@@ -15,5 +15,11 @@
 (pkgs.callPackage "${inputs.shojiwm}/nix/package.nix" {
   inherit libgbm xwayland xwaylandSatellite;
 }).overrideAttrs (old: {
-  patches = (old.patches or [ ]) ++ [ ./tablet-input.patch ];
+  patches = (old.patches or [ ]) ++ [
+    ./tablet-input.patch
+    # ポップアップのグラブが終わるときに focus_changed がポインタの mutex を
+    # 二重に取り、コンポジタのメインスレッドが固まるのを直す (上流 PR #252)。
+    # shojiwm の input を 05edb9a1 以降に上げたら消す。
+    ./popup-ungrab-deadlock.patch
+  ];
 })

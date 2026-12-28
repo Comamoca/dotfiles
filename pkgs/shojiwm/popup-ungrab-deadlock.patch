@@ -1,0 +1,66 @@
+diff --git a/src/shojiwm_lib/src/handlers/mod.rs b/src/shojiwm_lib/src/handlers/mod.rs
+index f45bc7297..df7adee87 100644
+--- a/src/shojiwm_lib/src/handlers/mod.rs
++++ b/src/shojiwm_lib/src/handlers/mod.rs
+@@ -107,7 +107,7 @@ impl SeatHandler for ShojiWM {
+     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+         let previous_owner = self.window_keyboard_focus_owner.clone();
+         self.sync_window_keyboard_focus_from_surface(focused);
+-        self.sync_pointer_constraint_with_keyboard_focus(focused);
++        self.queue_pointer_constraint_sync();
+         self.keyboard_focus_moved(focused);
+ 
+         // The TS runtime only observes focus through `isFocused` snapshot
+diff --git a/src/shojiwm_lib/src/input.rs b/src/shojiwm_lib/src/input.rs
+index 0d5a1d54f..3347f846f 100644
+--- a/src/shojiwm_lib/src/input.rs
++++ b/src/shojiwm_lib/src/input.rs
+@@ -4084,6 +4084,27 @@ impl ShojiWM {
+         });
+     }
+ 
++    /// Reconcile pointer constraints with keyboard focus once the current
++    /// dispatch is done. Smithay invokes `SeatHandler::focus_changed` while
++    /// holding the keyboard mutex — and when a `PopupPointerGrab` unsets on
++    /// motion or button release, while holding `PointerHandle`'s mutex too.
++    /// Querying `pointer.current_location()` or `pointer.current_focus()`
++    /// synchronously from `focus_changed` self-deadlocks the main thread.
++    pub(crate) fn queue_pointer_constraint_sync(&mut self) {
++        if self.pointer_constraint_sync_queued {
++            return;
++        }
++        self.pointer_constraint_sync_queued = true;
++        self.loop_handle.insert_idle(|state| {
++            state.pointer_constraint_sync_queued = false;
++            let focused = state
++                .seat
++                .get_keyboard()
++                .and_then(|keyboard| keyboard.current_focus());
++            state.sync_pointer_constraint_with_keyboard_focus(focused.as_ref());
++        });
++    }
++
+     /// A client's lock or confinement holds only while its surface has the
+     /// keyboard, as in sway and Hyprland: the keyboard moving to `focused`
+     /// releases the one under the pointer, or takes a persistent one back.
+diff --git a/src/shojiwm_lib/src/state.rs b/src/shojiwm_lib/src/state.rs
+index 72e3ecf70..2fa2d5b3e 100644
+--- a/src/shojiwm_lib/src/state.rs
++++ b/src/shojiwm_lib/src/state.rs
+@@ -569,6 +569,8 @@ pub struct ShojiWM {
+     pub non_consuming_key_binding_id: Option<String>,
+     /// A pointer focus refresh waits in an idle callback.
+     pub pointer_focus_refresh_queued: bool,
++    /// A pointer constraint sync waits in an idle callback.
++    pub pointer_constraint_sync_queued: bool,
+     /// The lid switch's last state; `None` until one reports.
+     pub lid_closed: Option<bool>,
+     /// Whether `lid_closed` is the state the switch came up in rather than a
+@@ -2055,6 +2057,7 @@ impl ShojiWM {
+             pending_tap_binding_ids: Vec::new(),
+             non_consuming_key_binding_id: None,
+             pointer_focus_refresh_queued: false,
++            pointer_constraint_sync_queued: false,
+             lid_closed: None,
+             lid_initial: false,
+             lid_switch_initial_until: None,
