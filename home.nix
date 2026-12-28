@@ -313,6 +313,7 @@ rec {
     ./paseo.nix
     ./orca.nix
     ./cloudflare-os-service.nix
+    ./vulnix-dashboard.nix
   ];
   nixpkgs.config = {
     allowUnfree = true;
@@ -508,6 +509,9 @@ rec {
       base = ".cache/dpp/_generated";
     in
     {
+      # emacs-main.service (手動配置) が参照する安定パス。詳細は emacs@ 定義付近のコメント。
+      ".local/libexec/emacs-daemon".source = emacs-daemon-script;
+
       # OpenAI 公式の Codex プラグイン (codex-plugin-cc) を Claude Code に配置する。
       # marketplace.json を持つリポジトリルートをそのまま marketplaces/ に置き、
       # ~/.claude/settings.json の extraKnownMarketplaces / enabledPlugins から
@@ -523,6 +527,13 @@ rec {
       # source は上流そのままではなく、rescue 経路のモデルを gpt-6-sol に
       # 書き換えたコピー (let の codex-plugin-cc)。
       ".claude/plugins/marketplaces/openai-codex".source = codex-plugin-cc;
+
+      # pstack-claude (poteto の pstack の Claude Code 移植)。nvfetcher
+      # (nvfetcher.toml の [pstack-claude]) で rev を管理し、marketplace.json を持つ
+      # リポジトリルートをそのまま marketplaces/ に置く。
+      # 有効化は ~/.claude/settings.json 側で "pstack@pstack-claude" として行う。
+      # 更新: `nvfetcher -f '^pstack-claude$'` → home-manager switch。
+      ".claude/plugins/marketplaces/pstack-claude".source = sources.pstack-claude.src;
 
       # NIX_INDEX_DATABASE 未設定時に参照される ~/.cache/nix-index/files を、
       # docker-sbx を追記した DB に差し替える。
@@ -602,6 +613,21 @@ rec {
       };
       ".bin/scripts/flake-lock-save" = {
         source = (symlink /${dotfiles}/bin/scripts/flake-lock-save);
+      };
+      # weave-os router の鍵を出力する (droid の apiKeyHelper 用)。
+      ".bin/scripts/weave-api-key" = {
+        source = (symlink /${dotfiles}/bin/scripts/weave-api-key);
+      };
+      # Claude Code のグローバル指示 (~/.claude/CLAUDE.md)。out-of-store なので編集は即反映。
+      ".claude/CLAUDE.md".source = symlink /${dotfiles}/config/claude/CLAUDE.md;
+      # 現在のリポジトリに対応する org ファイルのパス・内容を表示する。
+      ".bin/scripts/org-project" = {
+        source = (symlink /${dotfiles}/bin/scripts/org-project);
+      };
+      # エージェントの成果物を orangepi5 経由で https://artifacts.comamoca.dev/ に公開する
+      # (配信側は orangepi5/artifacts.nix)。
+      ".bin/scripts/artifact-publish" = {
+        source = (symlink /${dotfiles}/bin/scripts/artifact-publish);
       };
 
       # ========== SKK ==========
@@ -796,12 +822,20 @@ rec {
 
       ".config/opencode/commands/btw.md".source = (symlink /${dotfiles}/config/opencode/commands/btw.md);
 
+      ".config/opencode/opencode.json".source = (symlink /${dotfiles}/config/opencode/opencode.json);
+
       ".config/opencode/plugins/btw.ts".source = (symlink /${dotfiles}/config/opencode/plugins/btw.ts);
 
       # OmniRoute で追加した combo を opencode のモデル一覧に自動で載せる。
       # 一覧の生成は omniroute.nix の omniroute-combos.timer が行う。
       ".config/opencode/plugins/omniroute-combos.ts".source = (
         symlink /${dotfiles}/config/opencode/plugins/omniroute-combos.ts
+      );
+
+      # weave-os router の鍵を provider.weave.options.apiKey に注入する。
+      # 鍵の値は env か /run/user/1000/weave-os.env から毎回読む (静的置きはしない)。
+      ".config/opencode/plugins/weave-key.ts".source = (
+        symlink /${dotfiles}/config/opencode/plugins/weave-key.ts
       );
 
       # combo の推定単価。プラグインがプラグインと同じディレクトリから読む。
@@ -921,8 +955,8 @@ rec {
     # TTY が無い (coding agent など) 状況の sudo で GUI パスワードプロンプトを出す
     SUDO_ASKPASS = "${pkgs.kdePackages.ksshaskpass}/bin/ksshaskpass";
 
-    # sccache: Rust compilation cache
-    RUSTC_WRAPPER = "sccache";
+    # kache: Rust compilation cache (sccache から移行)
+    RUSTC_WRAPPER = "kache";
 
     # git 認証を HOME 差し替えするプロセス (nix-prefetch-git / nvfetcher による
     # private repo 取得) のための credential helper。gitconfig と同じ内容を
@@ -1206,6 +1240,9 @@ rec {
       # khal 0.14.1 は nixpkgs の sphinxHook が man 出力を作れずビルドできない。
       # カレンダー連携だけを外して home-manager のビルドを通す。
       enableCalendarEvents = false;
+      # dms.service (Restart=on-failure) で起動し、落ちても自動で戻す。
+      # 起動経路の経緯は config/niri/config.kdl の spawn-at-startup 付近を参照。
+      systemd.enable = true;
     };
     # spawn-at-startup "au" "run"
   };
@@ -1273,6 +1310,17 @@ rec {
   # %I にインスタンス名が入り、emacs-daemon-script に引数として渡される。
   # 使用例: systemctl --user start emacs@test
   # Install セクションは持たない（テンプレート自体は起動不可）。
+  # kache のバックグラウンドデーモン。`kache init` は ~/.cargo/config.toml と
+  # 自前の systemd unit を書くので使わず、ここで宣言する。
+  systemd.user.services.kache = {
+    Unit.Description = "kache compiler cache daemon";
+    Service = {
+      ExecStart = "${pkgs.kache}/bin/kache daemon run";
+      Restart = "on-failure";
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
   systemd.user.services."emacs@" = {
     Unit = {
       Description = "Emacs text editor (%I)";
@@ -1303,6 +1351,15 @@ rec {
   # home-manager 管理下にも置かないことで、switch 時の巻き込み再起動を回避している。
   #   再起動: systemctl --user restart emacs-main
   #   canary接続: emacsclient -s canary -c
+  #
+  # emacs-main.service の ExecStart に store パスを直書きすると、GC で消えた時点で
+  # 203/EXEC で起動に失敗し続ける (自動起動しない)。そのため起動スクリプトを
+  # 世代ごとに張り替わる安定パスに置き、unit 側は %h/.local/libexec/emacs-daemon を
+  # 参照する。unit ファイル自体は従来どおり手動配置:
+  #   ~/.config/systemd/user/emacs-main.service
+  #     ExecStart=%h/.local/libexec/emacs-daemon main
+  #     [Install] WantedBy=graphical-session.target  (systemctl --user enable emacs-main)
+  #   安定パスの配置は home.file 内の ".local/libexec/emacs-daemon"。
   #   gcroot確認: readlink ~/.local/state/home-manager/gcroots/current-home
 
   # Emacs daemon for coding agents (OpenCode / AI assistants).
@@ -1415,10 +1472,12 @@ rec {
         PRESET_SRC="${home.homeDirectory}/.config/input-remapper-2/presets/_wacom-krita-template/wacom-krita.json"
         CONFIG_DIR="${home.homeDirectory}/.config/input-remapper-2"
 
-        # Wacom Pad デバイス名を検出する (例: "Wacom Intuos S Pad")
+        # input-remapper は同じ phys/uniq を持つ Pen と Pad を 1 グループにまとめ、
+        # グループ名には一番短いデバイス名を使う。実測では "Wacom Intuos S Pen" に
+        # なり、--list-devices の出力に "Pad" は現れない。
         DEVICE_NAME=$(${pkgs.input-remapper}/bin/input-remapper-control --list-devices 2>/dev/null | \
-          ${pkgs.gnugrep}/bin/grep -i "pad" | ${pkgs.gnugrep}/bin/grep -i wacom | \
-          ${pkgs.coreutils}/bin/head -n 1 | ${pkgs.coreutils}/bin/cut -d: -f2 | ${pkgs.findutils}/bin/xargs || true)
+          ${pkgs.gnugrep}/bin/grep -i wacom | \
+          ${pkgs.coreutils}/bin/head -n 1 | ${pkgs.findutils}/bin/xargs || true)
 
         if [ -z "$DEVICE_NAME" ]; then
           echo "No Wacom Pad device found for input-remapper preset."
@@ -1539,11 +1598,19 @@ rec {
       After = [ "graphical-session.target" ];
       PartOf = [ "graphical-session.target" ];
       X-SwitchMethod = "keep-old";
+      # graphical-session.target が立ち上がった直後は compositor の
+      # wayland socket がまだ無いことがある。既定の RestartSec (100ms) だと
+      # 6 回失敗して start-limit-hit で諦め、そのセッションの間ずっと
+      # クリップボードが消える (2026-12-28 実測: 16:00:42 に失敗、
+      # socket は 16:00:57 に作成)。1 秒おきに 30 回まで粘る。
+      StartLimitIntervalSec = 60;
+      StartLimitBurst = 30;
     };
     Service = {
       Type = "simple";
       ExecStart = "${pkgs.wl-clip-persist}/bin/wl-clip-persist --clipboard both";
       Restart = "on-failure";
+      RestartSec = 1;
     };
     Install = {
       WantedBy = [ "graphical-session.target" ];
@@ -1633,6 +1700,8 @@ rec {
         "DSH_HOME=%h/.dsh"
         "DSH_PERMISSION_MODE=danger-full-access"
       ];
+      # weave-os router の鍵を子プロセスに渡す (- 付きでファイル欠落を許容)。
+      EnvironmentFile = [ "-/run/user/1000/weave-os.env" ];
       Restart = "on-failure";
       RestartSec = 3;
       UMask = "0077";
@@ -1644,6 +1713,10 @@ rec {
   # 外部アクセスは必ず Cloudflare Tunnel (cloudflared-opencode.service) 経由。
   # X-SwitchMethod = "keep-old": セッション/作業状態を保持するため
   # home-manager switch 時は再起動しない (変更適用は手動再起動時)。
+  # 2026-12-26: ログイン時の自動起動をやめた (Install.WantedBy = [ ])。
+  # ユニット自体は残してあるので `systemctl --user start opencode-server` や
+  # `opencode` ラッパー (config/fish/functions/opencode.fish) のオンデマンド起動は
+  # 従来どおり使える。自動起動に戻すときは WantedBy に "default.target" を書く。
   systemd.user.services.opencode-server = {
     Unit = {
       Description = "OpenCode Server (127.0.0.1:14096)";
@@ -1663,7 +1736,8 @@ rec {
       RestartSec = 3;
     };
     Install = {
-      WantedBy = [ "default.target" ];
+      # ログイン時に自動起動させない (2026-12-26)。
+      WantedBy = [ ];
     };
   };
 
@@ -1708,7 +1782,11 @@ rec {
       # と同じ env file を読む (探索は env → キーチェーン → .env の順)。
       # "-" 付きなのでログイン直後にファイルが無くても起動はする (キーなし
       # 警告のみ。After=sops-nix.service で通常は先に配備される)。
-      EnvironmentFile = [ "-${config.sops.secrets.omniroute.path}" ];
+      EnvironmentFile = [
+        "-${config.sops.secrets.omniroute.path}"
+        # weave-os router の鍵 (weave provider / 子プロセス用)。
+        "-/run/user/1000/weave-os.env"
+      ];
       # ソケット (/tmp/vixd.sock) を所有者以外から接続不可にする。
       # vixd はデフォルトでソケット認証なしのため、umask が実質的なアクセス制御。
       UMask = "0077";
@@ -1723,6 +1801,9 @@ rec {
   # opencode.comamoca.dev → OpenCode Server への Cloudflare Tunnel。
   # トークンは sops で復号された ~/.config/cloudflared/opencode-token (0600) を
   # --token-file で読み込むため、ps / プロセスリストにトークンが露出しない。
+  # 2026-12-26: opencode-server の自動起動をやめたのでトンネルも自動起動を
+  # やめた (Install.WantedBy = [ ])。使うときは
+  # `systemctl --user start cloudflared-opencode`。
   systemd.user.services.cloudflared-opencode = {
     Unit = {
       Description = "Cloudflare Tunnel for opencode.comamoca.dev";
@@ -1741,7 +1822,8 @@ rec {
       RestartSec = 5;
     };
     Install = {
-      WantedBy = [ "default.target" ];
+      # ログイン時に自動起動させない (2026-12-26)。
+      WantedBy = [ ];
     };
   };
 

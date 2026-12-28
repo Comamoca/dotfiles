@@ -526,6 +526,29 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   未対応（ExpressKeys は input-remapper 経由のまま）。ペン先タップでの
   キーボードフォーカス切り替えも未実装。
 
+#### クリップボード（2026-12-28 実測）
+
+- Wayland 同士のコピー＆ペーストは動く。`wl-copy` で入れた内容を Firefox に
+  貼れるし、Firefox でコピーした内容も `wl-paste` で読める。
+- **X11 ⇔ Wayland の橋渡しは両方向とも動かない。** `xsel -ib` で X11 の
+  CLIPBOARD に入れた内容は `wl-paste` に出てこないし、`wl-copy` で入れた
+  内容は `xsel -ob` に出てこない。X11 のアプリ（Wine の honto ビューアなど）と
+  Firefox の間でコピペすると何も貼れない。
+- 原因は埋め込みの xwayland-satellite（`bea4dev/xwayland-satellite`、
+  `src/server/selection.rs`）。Wayland の selection を張る `set_selection` は
+  smithay 側が「キーボードフォーカスを持っているクライアント」しか通さない
+  （`src/wayland/selection/data_device/device.rs` の
+  `client_of_object_has_focus`）が、satellite は自分の窓（X11 窓の surface）が
+  フォーカスされたときにしか serial を持てず、Wayland の窓がフォーカスの間は
+  拒否される。逆方向（Wayland → X11）も、satellite が持つ offer が
+  フォーカス前提のため同じく動かない。
+- 調べるときは `WAYLAND_DEBUG=1` で Firefox 側を見ると
+  `wl_data_device.selection` は届いている（compositor 側は正常）ので、
+  X11 の入力が来ていないことを先に疑う。
+- セッション開始直後は `wl-clip-persist` が wayland socket より先に起動して
+  `start-limit-hit` で死ぬ（`home.nix` で `RestartSec` と `StartLimitBurst` を
+  足してある）。死んでいるとソースのアプリが終了した時点でクリップボードが消える。
+
 ### Paseo 常駐デーモン
 
 - `paseo.nix`(`home.nix` から import) が systemd user unit `paseo.service`
