@@ -44,7 +44,10 @@ create_prefix() {
   # dotnet48 は prefix を Windows 7 に設定するので、最後に戻す
   # 呼び出し側の if の中では set -e が無効なので、失敗を自分で返す
   local status=0
-  W_CACHE=$cache winetricks -q -f dotnet48 win10 || status=$?
+  # winetricks は .NET のインストーラを動かすとき WINEDLLOVERRIDES を上書きする。
+  # アプリ一覧への書き出しを止める指定が消えないよう、レジストリにも入れておく
+  wine reg add 'HKCU\Software\Wine\DllOverrides' /v winemenubuilder.exe /d "" /f || status=$?
+  [[ $status != 0 ]] || W_CACHE=$cache winetricks -q -f dotnet48 win10 || status=$?
   wineserver -w
   rm -rf -- "$cache"
   return "$status"
