@@ -1122,7 +1122,7 @@ export class HybridWindowManager {
   public onFocus(window: WaylandWindow, focused: boolean) {
     const workspace = this.findWorkspaceForWindow(window);
     if (focused) {
-      this.windowStack.raise(window);
+      this.raiseWithTransients(window);
       if (this.shouldDeferFocusLayoutForInitialOpen(window, workspace)) {
         this.applyWorkspaceStackPolicy(workspace);
         return;
@@ -1131,6 +1131,25 @@ export class HybridWindowManager {
         workspace.focusWindow(window);
         this.applyWorkspaceStackPolicy(workspace);
       }
+    }
+  }
+
+  /**
+   * dotfiles: 窓を前に出し、その子のダイアログを更に前に出す。親だけを前に出すと、
+   * 親より小さいモーダル (honto のログイン失敗のメッセージなど) が真後ろに隠れ、
+   * 閉じるまで親が入力を受け付けないので固まったように見える。
+   */
+  private raiseWithTransients(window: WaylandWindow, seen = new Set<string>()) {
+    if (seen.has(window.id)) {
+      return;
+    }
+    seen.add(window.id);
+    this.windowStack.raise(window);
+    const children = this.windowStack
+      .windows()
+      .filter((child) => child.parentId.peek() === window.id);
+    for (const child of children) {
+      this.raiseWithTransients(child, seen);
     }
   }
 
@@ -1784,7 +1803,7 @@ export class HybridWindowManager {
     }
     const focusedWindow = workspace.focusedWindow();
     if (focusedWindow && this.windowStack.has(focusedWindow)) {
-      this.windowStack.raise(focusedWindow);
+      this.raiseWithTransients(focusedWindow);
     }
   }
 
