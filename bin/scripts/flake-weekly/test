@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# flake-weekly の分岐 (push する物の選別、失敗時の扱い、flake.lock の反映) を検査する。
+# nix / nix-store / cachix はスタブに差し替えるので、ビルドも push も起きない。
+# 書き込みは mktemp で作ったディレクトリの中だけ。
+#
+#   bin/scripts/flake-weekly/test
+set -euo pipefail
+
+script="$(dirname "$(readlink -f "$0")")/flake-weekly"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/bin"
+
+cat >"$work/bin/nix" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+flake)
+  while [ $# -gt 0 ]; do
+    [ "$1" = --output-lock-file ] && echo '{"new":1}' >"$2"
+    shift
+  done
+  ;;
+build)
+  if [ -n "${FAIL_ATTR:-}" ] && [[ "$2" == *"$FAIL_ATTR"* ]]; then exit 1; fi
+  [ -z "${EDIT_LOCK:-}" ] || echo >>flake.lock
+  while [ $# -gt 0 ]; do
+    [ "$1" = --out-link ] && ln -sfn /nix/store/top "$2"
+    shift
+  done
+  ;;
+path-info)
+  cat >/dev/null
+  jq -n '{
+    "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-tool-1.0": {narSize: 99999, signatures: []},
+    "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-chrome-1": {narSize: 99999, signatures: []},
+    "/nix/store/cccccccccccccccccccccccccccccccc-lib-1": {narSize: 99999, signatures: ["cache.nixos.org-1:x"]},
+    "/nix/store/dddddddddddddddddddddddddddddddd-remote-1": {narSize: 99999, signatures: ["nixbuild.net/X-1:x"]},
+    "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-hm_conf": {narSize: 99999, signatures: []},
+    "/nix/store/ffffffffffffffffffffffffffffffff-tiny-1": {narSize: 10, signatures: []}
+  }'
+  ;;
+eval)
+  [ -z "${FAIL_EVAL:-}" ] || exit 1
+  [ -n "${NO_UNFREE:-}" ] || echo 'trace: UNFREE chrome-1' >&2
+  echo drv
+  ;;
+esac
+EOF
+
+cat >"$work/bin/nix-store" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = -qR ]; then
+  printf '/nix/store/%s\n' \
+    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-tool-1.0 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-chrome-1 \
+    cccccccccccccccccccccccccccccccc-lib-1 dddddddddddddddddddddddddddddddd-remote-1 \
+    eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-hm_conf ffffffffffffffffffffffffffffffff-tiny-1
+else
+  shift 2
+  printf '%s\n' "$@"
+fi
+EOF
+
+cat >"$work/bin/cachix" <<'EOF'
+#!/usr/bin/env bash
+{
+  echo "$* token=$CACHIX_AUTH_TOKEN"
+  cut -c45-
+} >"$CACHIX_LOG"
+exit "${CACHIX_RC:-0}"
+EOF
+chmod +x "$work"/bin/*
+
+fails=0
+# check <名前> <終了コード> <lock: new|old> <push: yes|no> [環境変数...]
+check() {
+  local name=$1 want_rc=$2 want_lock=$3 want_push=$4 dir="$work/$1" rc=0 lock=old push=no
+  shift 4
+  mkdir -p "$dir/repo"
+  echo x >"$dir/repo/flake.nix"
+  echo '{"root":"root","nodes":{"root":{"inputs":{"a":"a","shojiwm":"s"}}}}' >"$dir/repo/flake.lock"
+  echo tok >"$dir/token"
+  env PATH="$work/bin:$PATH" XDG_STATE_HOME="$dir/state" CACHIX_LOG="$dir/cachix.log" \
+    FLAKE_WEEKLY_REPO="$dir/repo" FLAKE_WEEKLY_TOKEN_FILE="$dir/token" "$@" \
+    bash "$script" >"$dir/log" 2>&1 || rc=$?
+  if grep -q new "$dir/repo/flake.lock"; then lock=new; fi
+  if [ -f "$dir/cachix.log" ]; then
+    push=yes
+    if [ "$(cat "$dir/cachix.log")" != "$(printf '%s\n' \
+      'push --omit-deriver comamoca token=tok' tool-1.0 remote-1)" ]; then
+      push=wrong
+    fi
+  fi
+  if [ "$rc $lock $push" = "$want_rc $want_lock $want_push" ]; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: got rc=$rc lock=$lock push=$push"
+    cat "$dir/log"
+    fails=1
+  fi
+}
+
+check success 0 new yes
+check one-build-fails 1 old yes FAIL_ATTR=homeConfigurations
+check all-builds-fail 1 old no FAIL_ATTR=Configurations
+check push-fails 1 new yes CACHIX_RC=1
+check unfree-eval-fails 1 new no FAIL_EVAL=1
+check no-unfree-found 1 new no NO_UNFREE=1
+check lock-edited-meanwhile 1 old yes EDIT_LOCK=1
+check no-token 1 new no FLAKE_WEEKLY_TOKEN_FILE=/nonexistent
+exit "$fails"

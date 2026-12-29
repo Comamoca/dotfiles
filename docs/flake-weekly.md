@@ -58,3 +58,6 @@ flake-weekly --no-update --dry-run           # push の対象だけを確認す�
 
 失敗するとデスクトップ通知が出る。ビルドが失敗した週は `flake.lock` を変更しない。
 更新前の lock は `~/.local/state/flake-weekly/flake.lock.previous` に残る。
+
+スクリプトを変更したら `bin/scripts/flake-weekly/test` を実行する。ビルドや push は行わず、
+選別と失敗時の動作だけを検査する。
