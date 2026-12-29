@@ -110,30 +110,34 @@ collect_unfree() {
   out=$(nix eval --raw "$repo#$attr" "${lock_args[@]}" --apply '
     c:
     let
+      # 再配布してよいか。redistributable が無ければ free で判断する。
+      licenses = p: let l = p.meta.license or [ ]; in if builtins.isList l then l else [ l ];
+      ok = p: builtins.all (l: l.redistributable or l.free or true) (licenses p);
+      nameOf = p: p.name or "${p.pname}-${p.version}";
       e = c.extendModules {
         modules = [
-          ({ lib, ... }: {
+          ({ lib, pkgs, ... }: {
+            # 構成に無くても trace に出るようにし、検出が働いているかを確かめる目印にする。
+            lib.flakeWeekly.canary = pkgs.google-chrome.outPath;
             nixpkgs.config = {
               allowUnfree = lib.mkForce false;
               allowUnfreePredicate = lib.mkForce (
-                p:
-                let
-                  licenses = lib.toList (p.meta.license or [ ]);
-                  name = p.name or "${p.pname}-${p.version}";
-                in
-                if lib.all (l: l.free or true || l.redistributable or false) licenses then
-                  true
-                else
-                  builtins.trace "UNFREE ${name}" true
+                p: if ok p then true else builtins.trace "UNFREE ${nameOf p}" true
               );
             };
           })
         ];
       };
+      # free を書かず redistributable = false だけのライセンスは、nixpkgs が unfree と
+      # みなさず predicate を呼ばない。直接入れているパッケージは meta も見る。
+      direct = builtins.filter (p: !(ok p)) (
+        e.config.home.packages or e.config.environment.systemPackages
+      );
     in
-    # google-chrome は検出が働いているかを確かめる目印。構成に無くても trace に出る。
-    builtins.seq e.config._module.args.pkgs.google-chrome.outPath
-      (builtins.unsafeDiscardStringContext e.config.'"$result"'.drvPath)
+    builtins.seq e.config.lib.flakeWeekly.canary
+      (builtins.foldl'\'' (acc: p: builtins.trace "UNFREE ${nameOf p}" acc)
+        (builtins.unsafeDiscardStringContext e.config.'"$result"'.drvPath)
+        direct)
   ' 2>"$tmp/eval.err") || {
     cat "$tmp/eval.err" >&2
     return 1
@@ -151,6 +155,8 @@ build nixos nixosConfigurations.NixOS.config.system.build.toplevel
 build home homeConfigurations.Home.activationPackage
 
 push() {
+  # 途中で失敗したときに、前回の一覧を今回の物と取り違えないようにする。
+  rm -f "$state/push-list.txt" "$state/denied.txt"
   nix-store -qR "${built[@]}" | sort -u >"$tmp/closure"
 
   # 自前ビルド = 署名が無いか、nixbuild.net の署名しか無いパス。
