@@ -84,6 +84,14 @@ const ROW_GAP = 0.08;
  */
 const COLUMN_GAP = 0.03;
 const STACK_GAP = 24;
+/**
+ * dotfiles: behind the workspaces the wallpaper stays where it is, blurred (as
+ * niri with DMS shows it): halved this many times and drawn back up, each step
+ * doubles the blur. `dim` darkens it, so that the workspaces stand out.
+ */
+const BACKDROP = { halvings: 5, dim: 0.25 };
+/** The blur mixes in the opposite edge of the wallpaper this far: kept off the screen. */
+const BACKDROP_BLEED = 1.5 * 2 ** BACKDROP.halvings;
 /** Room around each window's texture for its shadow. */
 const MARGIN = 48;
 /** The selection frame: its width, its distance from the window, its glow. */
@@ -131,8 +139,8 @@ const HOT_CORNER = { size: 1, leaveMargin: 8 };
 
 /** A window this far outside the view (in screens) gives its texture back. */
 const KEEP = 0.5;
-/** Most window textures at a time (a composition may use 64). */
-const MAX_WINDOWS = 60;
+/** Most window textures at a time (a composition may use 64; the wallpaper and its blur need some). */
+const MAX_WINDOWS = 60 - 2 * BACKDROP.halvings;
 
 interface Rect {
   x: number;
@@ -1471,6 +1479,11 @@ export function createOverview(options: OverviewOptions): Overview {
     return (
       <>
         <Solid color={rgbaNow("surfaceContainerLowest")} />
+        <TextureView
+          texture={blurredWallpaper(output.scale)}
+          {...outset({ x: 0, y: 0, ...size }, BACKDROP_BLEED)}
+        />
+        <Solid color={[0, 0, 0, BACKDROP.dim]} />
         {shadows}
         {nodes}
         {frameAlpha > 0 ? (
@@ -1498,6 +1511,28 @@ export function createOverview(options: OverviewOptions): Overview {
     blurSuspended,
     backdropStrength,
   };
+}
+
+/**
+ * dotfiles: the wallpaper of the output, blurred. A composition has no blur of its
+ * own, but textures are drawn with linear filtering: halving one averages its
+ * pixels, and going back up in the same steps leaves no blocks.
+ */
+function blurredWallpaper(outputScale: number) {
+  const sized = (name: string, halvings: number, content: CompositionRenderable) =>
+    renderTexture({
+      key: `overview-backdrop-${name}-${halvings}`,
+      scale: outputScale / 2 ** halvings,
+      content,
+    });
+  let texture = sized("down", 1, <Layers layers={["background"]} />);
+  for (let halvings = 2; halvings <= BACKDROP.halvings; halvings++) {
+    texture = sized("down", halvings, <TextureView texture={texture} />);
+  }
+  for (let halvings = BACKDROP.halvings - 1; halvings >= 2; halvings--) {
+    texture = sized("up", halvings, <TextureView texture={texture} />);
+  }
+  return texture;
 }
 
 function outset(rect: Rect, by: number): Rect {

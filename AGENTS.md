@@ -451,6 +451,12 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   ズームに応じて 0 になるので、閉じた後の実際の配置は変わらない。
   縦積みのカラムは、隣のワークスペースに届かないよう `STACK_GAP` を窓の数で分け合う。
   フローティングの窓は動かさない。
+- オーバービューのワークスペースの外側には、画面に固定した壁紙をぼかして出す
+  (`overview.tsx` の `blurredWallpaper`、`dotfiles:` の箇所、上流は単色)。
+  ぼかしの強さと暗さは `BACKDROP` の `halvings` (1 増やすと倍ぼける) と `dim`。
+  合成 API にはぼかしが無いので、壁紙のテクスチャを半分ずつ縮めてから戻している。
+  端には反対側の色が回り込むので、`BACKDROP_BLEED` ぶん画面の外へはみ出させる。
+  テクスチャは 1 つの合成で 64 枚までなので、`MAX_WINDOWS` をその分減らしてある。
 - `Super+Shift+R`（リロード）と `Super+Shift+Q`（終了）は ShojiWM 本体が持つ
   キーで上書きできない。niri の `Mod+Shift+R`（switch-preset-window-height）は
   使えない。
