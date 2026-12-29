@@ -384,6 +384,37 @@
                     inherit omnigent;
                     # paseo.nix が使う (inputs.nixpkgs-paseo のコメント参照)。
                     paseo = inputs.nixpkgs-paseo.legacyPackages.${system}.paseo;
+                    # WORKAROUND: nixpkgs (dc6ea02, 2026-12-26) の devenv は、依存する
+                    # nix 2.35 が libgit2 2.0 でコンパイルできず壊れている。nixos-unstable 側は
+                    # 直っていて cache.nixos.org にビルド済みがあるので、そちらから取る。
+                    # nixpkgs の devenv がビルドできるようになったら消す。
+                    devenv = inputs.nixpkgs-unstable.legacyPackages.${system}.devenv;
+                    # WORKAROUND: 同じく dc6ea02 の ranger は pythonMetadataCheckPhase で落ちる。
+                    ranger = inputs.nixpkgs-unstable.legacyPackages.${system}.ranger;
+                    # WORKAROUND: conan 2.32.0 は python-dateutil<3 を求めるが nixpkgs は 4.0.0。
+                    # nixos-unstable でもビルドできていないので、版の上限だけ外す (pkgs/ort が使う)。
+                    conan = prev.conan.overridePythonAttrs (old: {
+                      pythonRelaxDeps = (old.pythonRelaxDeps or [ ]) ++ [ "python-dateutil" ];
+                    });
+                    # WORKAROUND: scancode-toolkit (pkgs/ort が使う) の依存は、nixpkgs 側の版番号と
+                    # wheel の版番号の付け方が違い、pythonMetadataCheckPhase で落ちる。
+                    # nixos-unstable でも未修正なので、この 3 件だけ検査を外す。
+                    pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
+                      (
+                        _: pyprev:
+                        nixpkgs.lib.genAttrs [
+                          "extractcode-7z"
+                          "extractcode-libarchive"
+                          "typecode-libmagic"
+                        ] (name: pyprev.${name}.overridePythonAttrs { dontCheckPythonMetadata = true; })
+                      )
+                    ];
+                    # WORKAROUND: 本体の nixpkgs の nodejs 26.15 では gemini-cli の node-pty が
+                    # コンパイルできない。上流の nixpkgs でビルドした版 (cache.numtide.com に
+                    # ある) を使う。
+                    llm-agents = prev.llm-agents // {
+                      inherit (inputs.llm-agents.packages.${system}) gemini-cli;
+                    };
                   })
                 ];
               }
@@ -412,11 +443,6 @@
                 ];
               }
             ];
-                    # WORKAROUND: nixpkgs (dc6ea02, 2026-12-26) の devenv は、依存する
-                    # nix 2.35 が libgit2 2.0 でコンパイルできず壊れている。nixos-unstable 側は
-                    # 直っていて cache.nixos.org にビルド済みがあるので、そちらから取る。
-                    # nixpkgs の devenv がビルドできるようになったら消す。
-                    devenv = inputs.nixpkgs-unstable.legacyPackages.${system}.devenv;
           };
         in
         {
