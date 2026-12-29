@@ -2988,7 +2988,7 @@ VALUE can be nil (skip), t (flag only), or a non-empty string (flag + value)."
   ;; omniroute:static-thrifty) なら正しく切り替わるので (jcode 1.11.7 で実測)、
   ;; jcode バッファでは agent-shell 標準のモデル選択 (C-c C-v、transient の v、
   ;; ヘッダのモデル名クリック) をこの形式の `/model' 送信に置き換える。
-  (defvar my/agent-shell-jcode-cli-providers '("claude" "opencode-go")
+  (defvar my/agent-shell-jcode-cli-providers '("claude" "opencode-go" "fireworks")
     "`jcode -p P model list' でモデル一覧を引くプロバイダ。")
 
   (defvar my/agent-shell-jcode-config-providers '("omniroute" "weave")
