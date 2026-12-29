@@ -40,15 +40,15 @@ fetch.url = "https://registry.npmjs.org/@voidzero-dev/vite-plus-cli-darwin-arm64
 # Emacs
 [ob-ledger]
 src.git = "https://github.com/tkf/org-mode"
-fetch.url = "https://raw.githubusercontent.com/tkf/org-mode/refs/heads/master/lisp/ob-ledger.el"
+fetch.url = "https://raw.githubusercontent.com/tkf/org-mode/$ver/lisp/ob-ledger.el"
 
 [kdl-ts-mode]
 src.git = "https://github.com/dataphract/kdl-ts-mode"
-fetch.url = "https://raw.githubusercontent.com/dataphract/kdl-ts-mode/refs/heads/main/kdl-ts-mode.el"
+fetch.url = "https://raw.githubusercontent.com/dataphract/kdl-ts-mode/$ver/kdl-ts-mode.el"
 
 [slite]
 src.git = "https://github.com/tdrhq/slite"
-fetch.url = "https://raw.githubusercontent.com/tdrhq/slite/refs/heads/main/slite.el"
+fetch.url = "https://raw.githubusercontent.com/tdrhq/slite/$ver/slite.el"
 
 [hydra-posframe]
 src.git = "https://github.com/Ladicle/hydra-posframe"
@@ -153,7 +153,7 @@ fetch.github = "cpoile/claudemacs"
 
 [gerbil]
 src.git = "https://github.com/mighty-gerbils/gerbil"
-fetch.url = "https://raw.githubusercontent.com/mighty-gerbils/gerbil/refs/heads/master/etc/gerbil-mode.el"
+fetch.url = "https://raw.githubusercontent.com/mighty-gerbils/gerbil/$ver/etc/gerbil-mode.el"
 
 [eca]
 src.git = "https://github.com/editor-code-assistant/eca-emacs"

@@ -437,7 +437,7 @@
             "name": null,
             "sha256": "sha256-P1nRW6roc6Kr27Un744FF8KL/ihSCiw8K2WpnzxtZq8=",
             "type": "url",
-            "url": "https://raw.githubusercontent.com/mighty-gerbils/gerbil/refs/heads/master/etc/gerbil-mode.el"
+            "url": "https://raw.githubusercontent.com/mighty-gerbils/gerbil/0618730d4e30bf3f48538d6b09722ad3b6056414/etc/gerbil-mode.el"
         },
         "version": "0618730d4e30bf3f48538d6b09722ad3b6056414"
     },
@@ -566,7 +566,7 @@
             "name": null,
             "sha256": "sha256-NGC3Fecf9fzw0Gp64afagKCe+4tObXjjkzwtA+L6YKs=",
             "type": "url",
-            "url": "https://raw.githubusercontent.com/dataphract/kdl-ts-mode/refs/heads/main/kdl-ts-mode.el"
+            "url": "https://raw.githubusercontent.com/dataphract/kdl-ts-mode/3dbf116cd19261d8d70f456ae3385e1d20208452/kdl-ts-mode.el"
         },
         "version": "3dbf116cd19261d8d70f456ae3385e1d20208452"
     },
@@ -760,7 +760,7 @@
             "name": null,
             "sha256": "sha256-BleW3N4NljKh9mFD/BpyVI1VPO0E9aODC8vH8gFk7KI=",
             "type": "url",
-            "url": "https://raw.githubusercontent.com/tkf/org-mode/refs/heads/master/lisp/ob-ledger.el"
+            "url": "https://raw.githubusercontent.com/tkf/org-mode/c2ebeea6f68f2ef804d387c238e4acccf655dc64/lisp/ob-ledger.el"
         },
         "version": "c2ebeea6f68f2ef804d387c238e4acccf655dc64"
     },
@@ -3954,7 +3954,7 @@
             "name": null,
             "sha256": "sha256-ibi3H4Jk9ShV/UKborSmhCBtORL6ycLPN2gDzyx943c=",
             "type": "url",
-            "url": "https://raw.githubusercontent.com/tdrhq/slite/refs/heads/main/slite.el"
+            "url": "https://raw.githubusercontent.com/tdrhq/slite/ccb5cdfb984161ccee5b22f33eb0b55cc9c2749e/slite.el"
         },
         "version": "ccb5cdfb984161ccee5b22f33eb0b55cc9c2749e"
     },
