@@ -4440,6 +4440,45 @@ Typing a new path is allowed; it is created if missing."
   ;; 未設定だと fill-column + 2 (72桁) になり狭いので、広げる
   :custom ((olivetti-body-width . 122)))
 
+;; ディスプレイやウィンドウの幅が変わっても左右の余白を一定にする。
+;; olivetti は本文幅しか指定できないため、幅の計算を差し替えて余白から逆算する。
+(defvar-local my/olivetti-margin 24
+  "Olivetti の片側の余白 (桁数、fringe を含む)。
+nil なら `olivetti-body-width' による本文幅の指定に戻る。")
+
+(defun my/olivetti-normalize-width (fn width window)
+  "Return the body width in pixels that leaves `my/olivetti-margin' in WINDOW.
+Call FN with WIDTH and WINDOW when the margin is nil."
+  (if (null my/olivetti-margin)
+      (funcall fn width window)
+    (let ((char-width (frame-char-width (window-frame window))))
+      (max (* char-width olivetti-minimum-body-width)
+           (- (olivetti-window-width window)
+              (* 2 char-width my/olivetti-margin))))))
+
+(defun my/olivetti-set-margin (margin)
+  "Set the Olivetti margin of the current buffer to MARGIN columns."
+  (interactive (list (read-number "余白 (桁): " (or my/olivetti-margin 24))))
+  (setq my/olivetti-margin (max 0 margin))
+  (olivetti-set-buffer-windows)
+  (message "Olivetti の余白: %d桁" my/olivetti-margin))
+
+(defun my/olivetti-expand ()
+  "余白を減らして本文を広げる。"
+  (interactive)
+  (my/olivetti-set-margin (- (or my/olivetti-margin 24) 2)))
+
+(defun my/olivetti-shrink ()
+  "余白を増やして本文を狭める。"
+  (interactive)
+  (my/olivetti-set-margin (+ (or my/olivetti-margin 24) 2)))
+
+(with-eval-after-load 'olivetti
+  (advice-add 'olivetti-normalize-width :around #'my/olivetti-normalize-width)
+  (define-key olivetti-mode-map [remap olivetti-expand] #'my/olivetti-expand)
+  (define-key olivetti-mode-map [remap olivetti-shrink] #'my/olivetti-shrink)
+  (define-key olivetti-mode-map [remap olivetti-set-width] #'my/olivetti-set-margin))
+
 ;; olivetti の余白はウィンドウの最小幅に数えられるため、そのままだと side window の
 ;; 分割が "too small for splitting" で失敗し、treemacs が左ではなく右の通常ウィンドウに出る。
 ;; side window の作成は `ignore-window-parameters' を t にするので、olivetti が用意している
