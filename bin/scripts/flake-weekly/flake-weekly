@@ -32,9 +32,11 @@ skip="${FLAKE_WEEKLY_SKIP:-shojiwm}"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/flake-weekly"
 
 # 評価時の unfree 判定に出てこない物。順に、fetchurl で取ったインストーラなど、
-# 独自の nixpkgs を使う flake input 由来の unfree、個人設定やアカウント情報。
-deny_re='[.](exe|msi|deb|rpm|dmg)$|^wp_[0-9]+x|^wallpapers|^honto'
+# 独自の nixpkgs を使う flake input 由来の unfree、非公開リポジトリからビルドした物、
+# 個人設定やアカウント情報。
+deny_re='[.](exe|msi|deb|rpm|dmg|AppImage)$|^wp_[0-9]+x|^wallpapers|^honto'
 deny_re+='|^(droid|chatgpt|chatgpt-unwrapped|claude-code|claude-agent-sdk|claude-agent-acp|crush)-[0-9]'
+deny_re+='|^efm-license-lint'
 deny_re+='|[.]env$|token[.]yaml$|^hm_|^users-groups|^initrd|^nixbuild-ssh-config'
 deny_re+='|^(home-manager-(files|generation|path)|nixos-system-|system-path|etc$)'
 

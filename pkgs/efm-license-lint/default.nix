@@ -12,7 +12,14 @@ let
       ;
   };
 
-  src = sources.efm-license-lint.src;
+  # 非公開リポジトリなので、fetchgit だとビルダー (nixbuild.net を含む) が認証できず、
+  # ソースがストアに無いと失敗する。builtins.fetchGit は評価時に利用者の git 認証で
+  # 取得する。rev は nvfetcher が管理する値をそのまま使う。
+  src = builtins.fetchGit {
+    url = "https://github.com/Comamoca/efm-license-lint";
+    rev = sources.efm-license-lint.version;
+    shallow = true;
+  };
 in
 pkgs.stdenv.mkDerivation (finalAttrs: {
   pname = "efm-license-lint";
