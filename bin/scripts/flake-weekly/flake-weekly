@@ -126,12 +126,19 @@ collect_unfree() {
         ];
       };
     in
-    builtins.unsafeDiscardStringContext e.config.'"$result"'.drvPath
+    # google-chrome は検出が働いているかを確かめる目印。構成に無くても trace に出る。
+    builtins.seq e.config._module.args.pkgs.google-chrome.outPath
+      (builtins.unsafeDiscardStringContext e.config.'"$result"'.drvPath)
   ' 2>"$tmp/eval.err") || {
     cat "$tmp/eval.err" >&2
     return 1
   }
   [ -n "$out" ] || return 1
+  # 検出が黙って壊れると再配布不可の物が公開される。目印が出なければ止める。
+  if ! grep -q '^trace: UNFREE google-chrome-' "$tmp/eval.err"; then
+    log "unfree detection is broken for $attr, refusing to push"
+    return 1
+  fi
   sed -n 's/^trace: UNFREE //p' "$tmp/eval.err" >>"$tmp/unfree"
 }
 
@@ -149,14 +156,15 @@ push() {
       | .key' | sort -u >"$tmp/own"
 
   : >"$tmp/unfree"
-  collect_unfree nixosConfigurations.NixOS system.build.toplevel
-  collect_unfree homeConfigurations.Home home.activationPackage
-  sort -u -o "$tmp/unfree" "$tmp/unfree"
-  # 検出が黙って壊れると再配布不可の物が公開される。1 件も無ければ止める。
-  if [ ! -s "$tmp/unfree" ]; then
-    log "no unfree package detected, refusing to push"
-    return 1
+  # ビルドに失敗した側は評価もできないことがあるので、成功した側だけ調べる。
+  # push するのも成功した側の closure だけなので、これで足りる。
+  if [[ " ${failed[*]} " != *" build:nixos "* ]]; then
+    collect_unfree nixosConfigurations.NixOS system.build.toplevel
   fi
+  if [[ " ${failed[*]} " != *" build:home "* ]]; then
+    collect_unfree homeConfigurations.Home home.activationPackage
+  fi
+  sort -u -o "$tmp/unfree" "$tmp/unfree"
 
   # 名前は "<name>" か "<name>-<output など>" で一致させる。
   awk -v re="$deny_re" '

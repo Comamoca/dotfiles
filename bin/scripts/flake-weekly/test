@@ -41,7 +41,9 @@ path-info)
   ;;
 eval)
   [ -z "${FAIL_EVAL:-}" ] || exit 1
-  [ -n "${NO_UNFREE:-}" ] || echo 'trace: UNFREE chrome-1' >&2
+  # 評価エラーでビルドに失敗した構成は、unfree の収集でも同じエラーになる。
+  if [ -n "${FAIL_ATTR:-}" ] && [[ "$*" == *"$FAIL_ATTR"* ]]; then exit 1; fi
+  [ -n "${NO_UNFREE:-}" ] || printf 'trace: UNFREE %s\n' google-chrome-9 chrome-1 >&2
   echo drv
   ;;
 esac
@@ -101,10 +103,11 @@ check() {
 
 check success 0 new yes
 check one-build-fails 1 old yes FAIL_ATTR=homeConfigurations
+check other-build-fails 1 old yes FAIL_ATTR=nixosConfigurations
 check all-builds-fail 1 old no FAIL_ATTR=Configurations
 check push-fails 1 new yes CACHIX_RC=1
 check unfree-eval-fails 1 new no FAIL_EVAL=1
-check no-unfree-found 1 new no NO_UNFREE=1
+check unfree-detection-broken 1 new no NO_UNFREE=1
 check lock-edited-meanwhile 1 old yes EDIT_LOCK=1
 check no-token 1 new no FLAKE_WEEKLY_TOKEN_FILE=/nonexistent
 exit "$fails"
