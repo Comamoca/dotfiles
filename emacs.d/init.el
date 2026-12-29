@@ -3824,44 +3824,69 @@ holds the source file.  Posts without a title are skipped.
       (delay-mode-hooks (org-mode)))
     buffer))
 
+(defun my/blog--search-titles-in (buffer query)
+  "Search blog post titles in index BUFFER for QUERY with org-ql.
+Return a list of (TITLE . FILE) in buffer order."
+  (with-current-buffer buffer
+    (org-ql-select buffer `(heading ,@(split-string query "\\s-+" t))
+                   :action (lambda ()
+                             (cons (substring-no-properties
+                                    (org-get-heading 'no-tags 'no-todo))
+                                   (org-entry-get nil "BLOG_FILE"))))))
+
 (defun my/blog-search-titles (query)
   "Search blog post titles matching QUERY with org-ql.
 QUERY is split on whitespace and every word must appear in the title.
 Matching is case-insensitive.  An empty QUERY matches every post.
 Return a list of (TITLE . FILE) in file name order."
-  (let ((words (split-string query "\\s-+" t))
-        (buffer (my/blog--title-index-buffer)))
+  (let ((buffer (my/blog--title-index-buffer)))
     (unwind-protect
-        (with-current-buffer buffer
-          (org-ql-select buffer `(heading ,@words)
-                         :action (lambda ()
-                                   (cons (substring-no-properties
-                                          (org-get-heading 'no-tags 'no-todo))
-                                         (org-entry-get nil "BLOG_FILE")))))
+        (my/blog--search-titles-in buffer query)
       (kill-buffer buffer))))
 
+(defvar my/blog-find-title-history nil
+  "Minibuffer history for `my/blog-find-title'.")
+
 (defun my/blog-find-title ()
-  "Search blog post titles with org-ql and visit the selected post."
+  "Search blog post titles with org-ql and visit the selected post.
+候補は consult のミニバッファで絞り込む。入力のたびに org-ql が
+索引バッファを引き直すので、スペース区切りの語は AND で絞られる。"
   (interactive)
-  (let* ((query (read-string "Blog title: "))
-         (matches (my/blog-search-titles query)))
-    (pcase matches
-      ('nil (user-error "No blog title matches: %s" query))
-      (`((,title . ,file))
-       (find-file file)
-       (message "%s" title)
-       (car matches))
-      (_
-       (let* ((alist (mapcar (lambda (m)
-                               (cons (format "%s (%s)"
-                                             (car m)
-                                             (file-name-base (cdr m)))
-                                     (cdr m)))
-                             matches))
-              (choice (completing-read "Blog title: " alist nil t))
-              (entry (assoc choice alist)))
-         (find-file (cdr entry))
-         entry)))))
+  (require 'consult)
+  (let ((buffer (my/blog--title-index-buffer))
+        (files (make-hash-table :test #'equal)))
+    (unwind-protect
+        (let* ((collection
+                (consult--dynamic-collection
+                 (lambda (input)
+                   (clrhash files)
+                   (mapcar (lambda (m)
+                             (let ((candidate (format "%s (%s)"
+                                                      (car m)
+                                                      (file-name-base (cdr m)))))
+                               (puthash candidate (cdr m) files)
+                               candidate))
+                           (my/blog--search-titles-in buffer input)))
+                 :min-input 0
+                 :throttle 0.05
+                 :debounce 0.05
+                 :highlight t))
+               (file (consult--read collection
+                                    :prompt "Blog title: "
+                                    :sort nil
+                                    :require-match t
+                                    :history 'my/blog-find-title-history
+                                    ;; 既定の async-wrap は perl スタイルの
+                                    ;; 入力分割 (# を差し込む) と indicator を
+                                    ;; 使う。タイトル検索には不要なので外す。
+                                    :async-wrap #'identity
+                                    :lookup (lambda (selected &rest _)
+                                              (gethash selected files)))))
+          (unless file
+            (user-error "No blog title matches"))
+          (find-file file)
+          file)
+      (kill-buffer buffer))))
 
 ;; ================================================
 ;; Blog dev server (`vp dev')
