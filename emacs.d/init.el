@@ -3773,6 +3773,147 @@ Emacs for seconds right after each save."
 ;; 起動時に一度だけ遅延構築する (キャッシュが空のままの main デーモン対策)
 (run-with-idle-timer 2 nil #'my/blog-refresh-tags)
 
+;; ================================================
+;; Blog dev server (`vp dev')
+;; `M-x home-manager' と同じく start-process で外部コマンドを起動する。
+;; 出力は *blog-dev* に出し、既定ではフレームを奪わない。
+;; ================================================
+
+(defvar my/blog-dir
+  ;; `my/blog-tags-dir' は "…/blog/src/blog/" なので 2 つ上をリポジトリルートとする。
+  (expand-file-name "../../" my/blog-tags-dir)
+  "Blog リポジトリのルート。")
+
+(defcustom my/blog-dev-port 5273
+  "`my/blog-dev' が使うポート。
+vite の既定 (5173) とは別にする。他の blog ワークツリーの dev サーバーが
+5173 番台を掴んでいることがあり、そのまま起動すると黙って別ポートへ
+ずれてどの URL が自分のサーバーか分からなくなるため。"
+  :type 'integer
+  :group 'convenience)
+
+(defvar my/blog-dev-buffer-name "*blog-dev*"
+  "`my/blog-dev' の出力バッファ名。")
+
+(defvar my/blog-dev-process-name "blog-dev"
+  "`my/blog-dev' が起動するプロセス名。")
+
+(defun my/blog-dev--vp ()
+  "blog が使う vp の実行ファイルを探す。
+リポジトリの node_modules/.bin/vp がワークスペースに固定された版なので
+それを優先する (PATH 上のグローバルな vp は版がずれている)。
+見つからないときだけ PATH から探す。"
+  (or (let ((local (expand-file-name "node_modules/.bin/vp" my/blog-dir)))
+        (and (file-executable-p local) local))
+      (executable-find "vp")
+      (user-error "vp が見つかりません。%s で pnpm install を実行してください" my/blog-dir)))
+
+(defun my/blog-dev--filter (process output)
+  "PROCESS の OUTPUT をバッファへ書き、dev サーバーの URL を拾う。"
+  (when-let ((buffer (process-buffer process)))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (let ((moving (= (point) (process-mark process))))
+          (save-excursion
+            (goto-char (process-mark process))
+            (insert output)
+            (set-marker (process-mark process) (point)))
+          (when moving
+            (goto-char (process-mark process))))
+        ;; vite は "Local:   http://localhost:5273/" の行で待ち受けを知らせる。
+        ;; 一度拾ったら URL を記録して、以後の再出力では通知しない。
+        (unless (process-get process 'blog-dev-url)
+          (when (string-match "https?://\\(?:localhost\\|127\\.0\\.0\\.1\\)\\(?::[0-9]+\\)?[^\n\r ]*"
+                              output)
+            (let ((url (match-string 0 output)))
+              (process-put process 'blog-dev-url url)
+              (message "blog dev server: %s (M-x my/blog-dev-open で開く)" url))))))))
+
+(defun my/blog-dev--sentinel (process event)
+  "PROCESS が終了したら EVENT を *blog-dev* に残す。"
+  (when-let ((buffer (process-buffer process)))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (save-excursion
+          (goto-char (point-max))
+          (insert (format "\n[%s] %s" (format-time-string "%H:%M:%S")
+                          (string-trim event))))))
+    (unless (process-live-p process)
+      (message "blog dev server が終了しました (%s) %s"
+               (string-trim event) my/blog-dev-buffer-name))))
+
+(defun my/blog-dev (&optional arg)
+  "blog リポジトリで `vp dev' を起動して開発サーバーを立ち上げる。
+出力は *blog-dev* へ流す。既定ではウィンドウを開かず、
+\\[universal-argument] を付けると起動後に *blog-dev* を表示する。
+すでに起動中なら再起動せず、その旨を伝える。
+C-u C-u (または `my/blog-dev-restart') で起動し直す。"
+  (interactive "P")
+  (let ((dir (expand-file-name my/blog-dir))
+        (existing (get-process my/blog-dev-process-name)))
+    (unless (file-directory-p dir)
+      (user-error "blog リポジトリが見つかりません: %s" dir))
+    (if (and existing (process-live-p existing) (not (equal arg '(16))))
+        (progn
+          (message "blog dev server は起動中です: %s"
+                   (or (process-get existing 'blog-dev-url) my/blog-dev-buffer-name))
+          (when arg
+            (display-buffer (process-buffer existing)))
+          existing)
+      (when (and existing (process-live-p existing))
+        (my/blog-dev-stop))
+      (let* ((default-directory (file-name-as-directory dir))
+             (vp (my/blog-dev--vp))
+             (buffer (get-buffer-create my/blog-dev-buffer-name))
+             ;; vite のカラー出力は ANSI エスケープがバッファに残るので切る。
+             (process-environment (cons "NO_COLOR=1" process-environment))
+             (process-connection-type nil)
+             process)
+        (with-current-buffer buffer
+          (goto-char (point-max))
+          (insert (format "\n$ %s dev --host 127.0.0.1 --port %d --strictPort  (%s)\n"
+                          vp my/blog-dev-port default-directory)))
+        ;; --strictPort: ポートが埋まっていたら黙って別ポートへ移らず失敗させる。
+        (setq process (start-process my/blog-dev-process-name buffer vp "dev"
+                                     "--host" "127.0.0.1"
+                                     "--port" (number-to-string my/blog-dev-port)
+                                     "--strictPort"))
+        (set-process-filter process #'my/blog-dev--filter)
+        (set-process-sentinel process #'my/blog-dev--sentinel)
+        ;; Emacs 終了時に「プロセスが生きているが残すか」を聞かない。
+        (set-process-query-on-exit-flag process nil)
+        (message "blog dev server を起動しました (port %d, %s)"
+                 my/blog-dev-port my/blog-dev-buffer-name)
+        (when arg
+          (display-buffer buffer))
+        process))))
+
+(defun my/blog-dev-stop ()
+  "`my/blog-dev' が起動した dev サーバーを止める。"
+  (interactive)
+  (if-let ((process (get-process my/blog-dev-process-name)))
+      (progn
+        (delete-process process)
+        (message "blog dev server を停止しました"))
+    (user-error "blog dev server は起動していません")))
+
+(defun my/blog-dev-restart ()
+  "`my/blog-dev' を起動し直す。"
+  (interactive)
+  (my/blog-dev '(16)))
+
+(defun my/blog-dev-open ()
+  "起動中の blog dev server をブラウザで開く。
+URL をまだ出力していなければ `my/blog-dev-port' から組み立てる。"
+  (interactive)
+  (let* ((process (get-process my/blog-dev-process-name))
+         (url (or (and process (process-get process 'blog-dev-url))
+                  (and process (process-live-p process)
+                       (format "http://127.0.0.1:%d/" my/blog-dev-port)))))
+    (unless url
+      (user-error "blog dev server は起動していません (M-x my/blog-dev)"))
+    (browse-url url)))
+
 (defun my/set-pwd-to-project-root ()
   "Set `default-directory` to the root of the current project."
   (when-let ((project (project-current)))
