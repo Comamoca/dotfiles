@@ -412,6 +412,11 @@
                 ];
               }
             ];
+                    # WORKAROUND: nixpkgs (dc6ea02, 2026-12-26) の devenv は、依存する
+                    # nix 2.35 が libgit2 2.0 でコンパイルできず壊れている。nixos-unstable 側は
+                    # 直っていて cache.nixos.org にビルド済みがあるので、そちらから取る。
+                    # nixpkgs の devenv がビルドできるようになったら消す。
+                    devenv = inputs.nixpkgs-unstable.legacyPackages.${system}.devenv;
           };
         in
         {
