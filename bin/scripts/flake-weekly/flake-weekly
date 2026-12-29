@@ -12,6 +12,7 @@
 #   - 再配布できない unfree パッケージと、それを参照するパス。評価時に
 #     allowUnfreePredicate が受け取った名前と、下の deny_re で判定する
 #   - 個人設定の塊 (home-manager-files, nixos-system など)
+#   - 画像などのメディアと、それを参照するパス。取得しただけのソースも起点にしない
 # そのため構成のトップレベル自体はキャッシュに載らない (組み立てるだけなので速い)。
 #
 # 使い方: flake-weekly [--no-update] [--dry-run]
@@ -37,6 +38,8 @@ state="${XDG_STATE_HOME:-$HOME/.local/state}/flake-weekly"
 deny_re='[.](exe|msi|deb|rpm|dmg|AppImage)$|^wp_[0-9]+x|^wallpapers|^honto'
 deny_re+='|^(droid|chatgpt|chatgpt-unwrapped|claude-code|claude-agent-sdk|claude-agent-acp|crush)-[0-9]'
 deny_re+='|^efm-license-lint'
+# 画像・音声・動画。ジャケット写真や壁紙など、再配布の許可が無い物が混ざる。
+deny_re+='|[.](jpe?g|png|webp|gif|avif|mp[34]|flac|ogg|webm|JPE?G|PNG)$|^shinycolors-jacket'
 deny_re+='|[.]env$|token[.]yaml$|^hm_|^users-groups|^initrd|^nixbuild-ssh-config'
 deny_re+='|^(home-manager-(files|generation|path)|nixos-system-|system-path|etc$)'
 
@@ -159,10 +162,12 @@ push() {
   rm -f "$state/push-list.txt" "$state/denied.txt"
   nix-store -qR "${built[@]}" | sort -u >"$tmp/closure"
 
-  # 自前ビルド = 署名が無いか、nixbuild.net の署名しか無いパス。
+  # 自前ビルド = 署名が無いか、nixbuild.net の署名しか無いパス。ca がある物は取得した
+  # だけのファイル (fetchurl, fetchGit, ローカルのソース) で、ライセンスも分からないので外す。
   nix path-info --json --json-format 1 --stdin <"$tmp/closure" |
     jq -r --argjson min "$min_size" 'to_entries[]
       | select(.value.narSize >= $min)
+      | select(.value.ca == null)
       | select((.value.signatures // []) | all(startswith("nixbuild.net/")))
       | .key' | sort -u >"$tmp/own"
 

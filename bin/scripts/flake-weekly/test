@@ -36,7 +36,9 @@ path-info)
     "/nix/store/cccccccccccccccccccccccccccccccc-lib-1": {narSize: 99999, signatures: ["cache.nixos.org-1:x"]},
     "/nix/store/dddddddddddddddddddddddddddddddd-remote-1": {narSize: 99999, signatures: ["nixbuild.net/X-1:x"]},
     "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-hm_conf": {narSize: 99999, signatures: []},
-    "/nix/store/ffffffffffffffffffffffffffffffff-tiny-1": {narSize: 10, signatures: []}
+    "/nix/store/ffffffffffffffffffffffffffffffff-tiny-1": {narSize: 10, signatures: []},
+    "/nix/store/gggggggggggggggggggggggggggggggg-cover.jpg": {narSize: 99999, signatures: []},
+    "/nix/store/hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh-source": {narSize: 99999, signatures: [], ca: "fixed:r:sha256:x"}
   }'
   ;;
 eval)
@@ -55,7 +57,8 @@ if [ "$1" = -qR ]; then
   printf '/nix/store/%s\n' \
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-tool-1.0 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-chrome-1 \
     cccccccccccccccccccccccccccccccc-lib-1 dddddddddddddddddddddddddddddddd-remote-1 \
-    eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-hm_conf ffffffffffffffffffffffffffffffff-tiny-1
+    eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-hm_conf ffffffffffffffffffffffffffffffff-tiny-1 \
+    gggggggggggggggggggggggggggggggg-cover.jpg hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh-source
 else
   shift 2
   printf '%s\n' "$@"
