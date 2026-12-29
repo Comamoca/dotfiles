@@ -4437,8 +4437,8 @@ Typing a new path is allowed; it is created if missing."
 	'()))
 
 (leaf olivetti
-  ;; 未設定だと fill-column + 2 (72桁) になり狭いので、少し広げる
-  :custom ((olivetti-body-width . 90)))
+  ;; 未設定だと fill-column + 2 (72桁) になり狭いので、広げる
+  :custom ((olivetti-body-width . 122)))
 
 ;; olivetti の余白はウィンドウの最小幅に数えられるため、そのままだと side window の
 ;; 分割が "too small for splitting" で失敗し、treemacs が左ではなく右の通常ウィンドウに出る。
