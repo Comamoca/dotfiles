@@ -214,6 +214,8 @@ const NIRI_MIN_HEIGHT_SHARE = 0.1;
 interface FloatingRule {
   appId?: RegExp;
   title?: RegExp;
+  /** 画面に固定する。タイルの横スクロールとワークスペースの切り替えで動かない。 */
+  pinned?: true;
 }
 const FLOATING_RULES: FloatingRule[] = [
   { appId: /^firefox$/, title: /^ピクチャーインピクチャー$/ },
@@ -222,17 +224,35 @@ const FLOATING_RULES: FloatingRule[] = [
   { title: /^Floaterm$/ },
   { appId: /^foot-scratch$/ },
   { title: /^emacs-scratch$/ },
+  // ~/.local/bin/oneseg (ワンセグの視聴)。
+  { appId: /^ffplay$/, title: /^ワンセグ/, pinned: true },
 ];
 const floatingOverrideById = new Map<string, boolean>();
 
-function matchesFloatingRule(window: WaylandWindow, peek = false): boolean {
+function matchesFloatingRule(
+  window: WaylandWindow,
+  peek = false,
+  rules = FLOATING_RULES,
+): boolean {
   const appId = (peek ? window.appId.peek() : window.appId()) ?? "";
   const title = (peek ? window.title.peek() : window.title()) ?? "";
-  return FLOATING_RULES.some(
+  return rules.some(
     (rule) =>
       (rule.appId === undefined || rule.appId.test(appId)) &&
       (rule.title === undefined || rule.title.test(title)),
   );
+}
+
+const PINNED_RULES = FLOATING_RULES.filter((rule) => rule.pinned);
+
+/** 画面に固定する規則に当たる窓か (タイルに戻している間も true)。 */
+function matchesPinnedRule(window: WaylandWindow): boolean {
+  return matchesFloatingRule(window, true, PINNED_RULES);
+}
+
+/** 今、画面に固定されている窓か (フローティングのときだけ固定する)。 */
+function isWindowPinned(window: WaylandWindow): boolean {
+  return matchesPinnedRule(window) && !isWindowTileable(window, true);
 }
 
 /** Base tileability (upstream) plus the niri-style floating rules/overrides. */
@@ -2276,6 +2296,7 @@ export class HybridWindowManager {
 
     this.activeWorkspaceByMonitor.set(monitor, targetIndex);
     this.currentMonitor = monitor;
+    this.carryPinnedWindows(fromWorkspace, toWorkspace);
 
     for (const workspace of this.workspaces.values()) {
       if (workspace === fromWorkspace || workspace === toWorkspace) {
@@ -2315,6 +2336,23 @@ export class HybridWindowManager {
     this.applyWorkspaceStackPolicy(fromWorkspace);
     this.applyWorkspaceStackPolicy(toWorkspace);
     this.workspaceChangeBroadcaster?.();
+  }
+
+  /**
+   * dotfiles: 画面に固定した窓 (FLOATING_RULES の pinned) を、切り替え先の
+   * ワークスペースへ一緒に連れて行く。表示中のワークスペースを変えた後、
+   * 切り替えのアニメーションを始める前に呼ぶ。
+   */
+  private carryPinnedWindows(from: Workspace, to: Workspace) {
+    for (const window of from.listWindows()) {
+      if (!isWindowPinned(window)) {
+        continue;
+      }
+      const taken = from.takeWindowForMove(window);
+      if (taken) {
+        to.addMovedWindow(window, taken.snapshot);
+      }
+    }
   }
 
   public getCurrentWorkspace(): Workspace | undefined {
@@ -2924,6 +2962,7 @@ export class HybridWindowManager {
         gesture.currentIndex + gesture.direction,
       );
       this.currentMonitor = gesture.monitor;
+      this.carryPinnedWindows(gesture.fromWorkspace, gesture.toWorkspace);
       gesture.fromWorkspace.animateWorkspaceTransition({
         fromOffsetY: gesture.fromOffsetY,
         toOffsetY: -gesture.direction * gesture.distance,
@@ -4103,7 +4142,9 @@ export class Workspace {
         );
         window.state[WINDOW_STATE_RECT].set(rect);
         window.state[WINDOW_STATE_FLOATING_RECT].set(
-          this.isTiled ? this.viewportRectToFloatingContentRect(rect) : null,
+          this.isTiled
+            ? this.viewportRectToFloatingContentRect(window, rect)
+            : null,
         );
       }
     }
@@ -4251,10 +4292,10 @@ export class Workspace {
       );
       const contentRect =
         restored?.floatingRect ??
-        this.viewportRectToFloatingContentRect(initialRect);
+        this.viewportRectToFloatingContentRect(window, initialRect);
       window.state[WINDOW_STATE_FLOATING_RECT].set(contentRect);
       window.state[WINDOW_STATE_RECT].set(
-        this.floatingContentRectToViewportRect(contentRect),
+        this.floatingContentRectToViewportRect(window, contentRect),
       );
     } else {
       window.state[WINDOW_STATE_RECT].set(
@@ -4573,11 +4614,24 @@ export class Workspace {
     this.setVisible(visible);
   }
 
+  /**
+   * ワークスペースの切り替えの間も画面に残る窓か。ドラッグ中のタイルと、
+   * dotfiles: 画面に固定した窓。
+   */
+  private staysPutDuringSwitch(window: WaylandWindow): boolean {
+    return (
+      window.state[WINDOW_STATE_TILE_DRAGGING]() ||
+      (isWindowPinned(window) &&
+        !window.state[WINDOW_STATE_MINIMIZED]() &&
+        !window.state[WINDOW_STATE_MINIMIZE_VISUAL_IDLE]())
+    );
+  }
+
   public prepareWorkspaceTransition(offsetY: number, opacity: number) {
     this.visibilityAnimationToken += 1;
     for (const window of this.windows) {
       this.syncWindowVisibleOutputs(window);
-      if (window.state[WINDOW_STATE_TILE_DRAGGING]()) {
+      if (this.staysPutDuringSwitch(window)) {
         window.state[WINDOW_STATE_WORKSPACE_VISIBLE].set(true);
         window.state[WINDOW_STATE_WORKSPACE_OFFSET_Y].set(0);
         window.state[WINDOW_STATE_WORKSPACE_OPACITY].set(1);
@@ -4594,7 +4648,7 @@ export class Workspace {
     for (const window of this.windows) {
       this.syncWindowVisibleOutputs(window);
       cancelWorkspaceVisualAnimation(window);
-      if (window.state[WINDOW_STATE_TILE_DRAGGING]()) {
+      if (this.staysPutDuringSwitch(window)) {
         window.state[WINDOW_STATE_WORKSPACE_VISIBLE].set(true);
         window.state[WINDOW_STATE_WORKSPACE_OFFSET_Y].set(0);
         window.state[WINDOW_STATE_WORKSPACE_OPACITY].set(1);
@@ -4618,7 +4672,7 @@ export class Workspace {
 
     for (const window of this.windows) {
       this.syncWindowVisibleOutputs(window);
-      if (window.state[WINDOW_STATE_TILE_DRAGGING]()) {
+      if (this.staysPutDuringSwitch(window)) {
         window.state[WINDOW_STATE_WORKSPACE_VISIBLE].set(true);
         window.state[WINDOW_STATE_WORKSPACE_OFFSET_Y].set(0);
         window.state[WINDOW_STATE_WORKSPACE_OPACITY].set(1);
@@ -4747,7 +4801,7 @@ export class Workspace {
         // without the cascade they would land exactly on top of each other.
         const viewportRect = this.shouldTile(window)
           ? this.cascadeFloatingRect(rect, restoredFloatingRects)
-          : this.floatingContentRectToViewportRect(rect);
+          : this.floatingContentRectToViewportRect(window, rect);
         if (!window.state[WINDOW_STATE_MINIMIZED]()) {
           restoredFloatingRects.push(viewportRect);
         }
@@ -4968,7 +5022,9 @@ export class Workspace {
     this.syncWindowVisibleOutputs(window);
     resetWorkspaceVisualState(window, visible);
     window.state[WINDOW_STATE_FLOATING_RECT].set(
-      this.isTiled ? this.viewportRectToFloatingContentRect(rect) : rect,
+      this.isTiled
+        ? this.viewportRectToFloatingContentRect(window, rect)
+        : rect,
     );
     stopRectAnimation(window, WINDOW_STATE_RECT);
     window.state[WINDOW_STATE_RECT].set(rect);
@@ -5559,7 +5615,7 @@ export class Workspace {
     } else {
       const contentRect = window.state[WINDOW_STATE_FLOATING_RECT]();
       const viewportRect = contentRect
-        ? this.floatingContentRectToViewportRect(contentRect)
+        ? this.floatingContentRectToViewportRect(window, contentRect)
         : window.state[WINDOW_STATE_RECT]();
       window.state[WINDOW_STATE_FLOATING_RECT].set(viewportRect);
       this.setTileWidthFromRect(window, viewportRect, true);
@@ -5713,7 +5769,7 @@ export class Workspace {
       return;
     }
     window.state[WINDOW_STATE_FLOATING_RECT].set(
-      this.viewportRectToFloatingContentRect(viewportRect),
+      this.viewportRectToFloatingContentRect(window, viewportRect),
     );
   }
 
@@ -5802,6 +5858,7 @@ export class Workspace {
     if (!window.state[WINDOW_STATE_FLOATING_RECT]()) {
       const rect = this.isTiled
         ? this.viewportRectToFloatingContentRect(
+            window,
             window.state[WINDOW_STATE_RECT](),
           )
         : window.state[WINDOW_STATE_RECT]();
@@ -5831,10 +5888,11 @@ export class Workspace {
       const contentRect =
         window.state[WINDOW_STATE_FLOATING_RECT]() ??
         this.viewportRectToFloatingContentRect(
+          window,
           this.centeredFloatingRect(window),
         );
       window.state[WINDOW_STATE_FLOATING_RECT].set(contentRect);
-      const rect = this.floatingContentRectToViewportRect(contentRect);
+      const rect = this.floatingContentRectToViewportRect(window, contentRect);
       if (animate && !immediateWindowIds?.has(window.id)) {
         playRectAnimation(
           window,
@@ -5975,11 +6033,17 @@ export class Workspace {
     };
   }
 
+  /** dotfiles: 画面に固定した窓はタイルと一緒にスクロールさせない。 */
+  private floatingScrollOffset(window: WaylandWindow): number {
+    return matchesPinnedRule(window) ? 0 : this.physicalAlignedScrollOffset();
+  }
+
   private viewportRectToFloatingContentRect(
+    window: WaylandWindow,
     rect: ManagedWindowRect,
   ): ManagedWindowRect {
     return {
-      x: read(rect.x) + this.physicalAlignedScrollOffset(),
+      x: read(rect.x) + this.floatingScrollOffset(window),
       y: read(rect.y),
       width: read(rect.width),
       height: read(rect.height),
@@ -5987,10 +6051,11 @@ export class Workspace {
   }
 
   private floatingContentRectToViewportRect(
+    window: WaylandWindow,
     rect: ManagedWindowRect,
   ): ManagedWindowRect {
     return {
-      x: read(rect.x) - this.physicalAlignedScrollOffset(),
+      x: read(rect.x) - this.floatingScrollOffset(window),
       y: read(rect.y),
       width: read(rect.width),
       height: read(rect.height),
