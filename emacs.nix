@@ -445,6 +445,124 @@ let
       ghostel
     ];
   };
+
+  # LispM (lispm-agent) は 4 つのリポジトリに分かれている。本体の
+  # lispm-agent と、依存の lispm-ui / lispm-kernel / lispm-auth。
+  #
+  # どれも実行時にリポジトリのレイアウトを load-file-name からの相対で
+  # 参照する。lispm-agent の lisp/lispm-i18n.el は ../i18n を、
+  # lisp/lispm-skills-core.el は ../skills を、lisp/lispm-mcp-server.el は
+  # ../bin/lispm-mcp を開く。lispm-ui は lispm-ui.el と i18n/ icons/ を
+  # 持つディレクトリを親にさかのぼって探し、src/*/*.el を読む。
+  # そのため trivialBuild の既定 (site-lisp 直下に .el を平坦化して置く)
+  # は使わず、$out/share/emacs/site-lisp/<pname>/ にリポジトリの木を
+  # 保って置く。emacsWithPackages が作る subdirs.el が site-lisp 配下の
+  # 全ディレクトリを load-path に足すので、lisp/ や src/*/ はそのまま
+  # で require できる。
+  #
+  # もう 1 つ、lispm-i18n-directory や lispm-ui-directory のような
+  # load-file-name 由来の defconst はバイトコンパイル時に値が埋め込まれる。
+  # ビルドディレクトリでコンパイルすると $out ではないパスが焼き付くので、
+  # buildPhase では何もせず、$out にコピーしてから $out 上でコンパイルする。
+  # trivialBuild の postInstall が走らせる native-compile も $out 上で走る。
+  lispm-ui = pkgs.emacsPackages.trivialBuild {
+    pname = "lispm-ui";
+    version = "main";
+    src = sources.lispm-ui.src;
+    buildPhase = ''
+      runHook preBuild
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      LISPDIR=$out/share/emacs/site-lisp/lispm-ui
+      install -d "$LISPDIR"
+      cp -r lispm-ui.el src i18n icons "$LISPDIR"/
+      emacs -Q --batch \
+        $(for d in "$LISPDIR"/src/*/; do printf -- '-L %s ' "$d"; done) \
+        -L "$LISPDIR" \
+        -f batch-byte-compile "$LISPDIR"/lispm-ui.el "$LISPDIR"/src/*/*.el
+      runHook postInstall
+    '';
+  };
+
+  lispm-auth = pkgs.emacsPackages.trivialBuild {
+    pname = "lispm-auth";
+    version = "main";
+    src = sources.lispm-auth.src;
+    buildPhase = ''
+      runHook preBuild
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      LISPDIR=$out/share/emacs/site-lisp/lispm-auth
+      install -d "$LISPDIR"
+      install -m 0644 *.el "$LISPDIR"/
+      emacs -Q --batch -L "$LISPDIR" \
+        -f batch-byte-compile "$LISPDIR"/*.el
+      runHook postInstall
+    '';
+  };
+
+  lispm-kernel = pkgs.emacsPackages.trivialBuild {
+    pname = "lispm-kernel";
+    version = "main";
+    src = sources.lispm-kernel.src;
+    buildPhase = ''
+      runHook preBuild
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      LISPDIR=$out/share/emacs/site-lisp/lispm-kernel
+      install -d "$LISPDIR"
+      # lisp/ には lispm-kernel-program-sums.eld (カーネルのバイナリの
+      # SHA-256 のピン) も入っているので、.el だけに絞らずディレクトリごと。
+      cp -r lisp "$LISPDIR"/
+      emacs -Q --batch -L "$LISPDIR/lisp" \
+        -f batch-byte-compile "$LISPDIR"/lisp/*.el
+      runHook postInstall
+    '';
+  };
+
+  lispm-agent = pkgs.emacsPackages.trivialBuild {
+    pname = "lispm-agent";
+    version = "main";
+    src = sources.lispm-agent.src;
+    buildInputs = [
+      pkgs.emacsPackages.eat
+      pkgs.emacsPackages.nerd-icons
+      mcp
+      lispm-ui
+      lispm-auth
+      lispm-kernel
+    ];
+    buildPhase = ''
+      runHook preBuild
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      LISPDIR=$out/share/emacs/site-lisp/lispm-agent
+      install -d "$LISPDIR"
+      cp -r lisp i18n bin skills "$LISPDIR"/
+      # 依存は site-lisp/<name>/ に木を保って置いてあるので、サブディレクトリ
+      # (lispm-ui/src/*/ など) まで .el のあるディレクトリを集めて
+      # load-path に足す。native-compile も EMACSLOADPATH から load-path を
+      # 作るので、環境変数側にも入れる。
+      _deps=$(for p in ${lispm-ui} ${lispm-auth} ${lispm-kernel} \
+          ${pkgs.emacsPackages.eat} ${pkgs.emacsPackages.nerd-icons} ${mcp}; do
+        find "$p/share/emacs/site-lisp" -name '*.el' -printf '%h\n'
+      done | sort -u)
+      export EMACSLOADPATH="$(echo "$_deps" | tr '\n' ':' | sed 's/:$//'):''${EMACSLOADPATH-}"
+      emacs -Q --batch \
+        $(echo "$_deps" | sed 's/^/-L /' | tr '\n' ' ') \
+        -L "$LISPDIR/lisp" \
+        -f batch-byte-compile "$LISPDIR"/lisp/*.el
+      runHook postInstall
+    '';
+  };
 in
 {
   packages = with epkgs; [
@@ -763,5 +881,12 @@ in
     yaml
     async
     herdr
+
+    # LispM (Emacs の中で動く AI エージェント)
+    nerd-icons
+    lispm-agent
+    lispm-ui
+    lispm-kernel
+    lispm-auth
   ];
 }

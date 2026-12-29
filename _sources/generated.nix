@@ -365,6 +365,54 @@
       sha256 = "sha256-+J8c6aoM2GqZMJe2XUiY4A6T1qqw1s1+kVMhdHKSt8o=";
     };
   };
+  lispm-agent = {
+    pname = "lispm-agent";
+    version = "26f08d993312714424cab198a452d3bf83484d97";
+    src = fetchFromGitHub {
+      owner = "LispMachineLab";
+      repo = "lispm-agent";
+      rev = "26f08d993312714424cab198a452d3bf83484d97";
+      fetchSubmodules = false;
+      sha256 = "sha256-KNbx3daVgjQrDz1FWKZrH1BEcG/GESVSExDU5eTUISI=";
+    };
+    date = "2026-12-30";
+  };
+  lispm-auth = {
+    pname = "lispm-auth";
+    version = "5e80a146f75504c66c1ee20083335b41270f3fd8";
+    src = fetchFromGitHub {
+      owner = "LispMachineLab";
+      repo = "lispm-auth";
+      rev = "5e80a146f75504c66c1ee20083335b41270f3fd8";
+      fetchSubmodules = false;
+      sha256 = "sha256-KW8Bn+eeYJuAgNjEkK7BQmYZ1SXmOkHSr37YqpTCpAI=";
+    };
+    date = "2026-12-29";
+  };
+  lispm-kernel = {
+    pname = "lispm-kernel";
+    version = "083595bb49691f75928e44c1828b1e4301060425";
+    src = fetchFromGitHub {
+      owner = "LispMachineLab";
+      repo = "lispm-kernel";
+      rev = "083595bb49691f75928e44c1828b1e4301060425";
+      fetchSubmodules = false;
+      sha256 = "sha256-bVkH7B4OMIm8QhW/rOX0YrYnQQsF8oHJZH68rsQRbXI=";
+    };
+    date = "2026-12-29";
+  };
+  lispm-ui = {
+    pname = "lispm-ui";
+    version = "528336ca1cf2a2af6b27c68c19f116b925f95f6f";
+    src = fetchFromGitHub {
+      owner = "LispMachineLab";
+      repo = "lispm-ui";
+      rev = "528336ca1cf2a2af6b27c68c19f116b925f95f6f";
+      fetchSubmodules = false;
+      sha256 = "sha256-ebffeJCEes6GzR3VJGQmnvERsa3Fhu1tuu2cEqazhYw=";
+    };
+    date = "2026-12-30";
+  };
   lspx = {
     pname = "lspx";
     version = "1b9649fa5567ef482dc54519943737922ef291dd";

@@ -611,6 +611,90 @@
         },
         "version": "1.29.1"
     },
+    "lispm-agent": {
+        "cargoLock": null,
+        "date": "2026-12-30",
+        "extract": null,
+        "name": "lispm-agent",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "deepClone": false,
+            "fetchSubmodules": false,
+            "leaveDotGit": false,
+            "name": null,
+            "owner": "LispMachineLab",
+            "repo": "lispm-agent",
+            "rev": "26f08d993312714424cab198a452d3bf83484d97",
+            "sha256": "sha256-KNbx3daVgjQrDz1FWKZrH1BEcG/GESVSExDU5eTUISI=",
+            "sparseCheckout": [],
+            "type": "github"
+        },
+        "version": "26f08d993312714424cab198a452d3bf83484d97"
+    },
+    "lispm-auth": {
+        "cargoLock": null,
+        "date": "2026-12-29",
+        "extract": null,
+        "name": "lispm-auth",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "deepClone": false,
+            "fetchSubmodules": false,
+            "leaveDotGit": false,
+            "name": null,
+            "owner": "LispMachineLab",
+            "repo": "lispm-auth",
+            "rev": "5e80a146f75504c66c1ee20083335b41270f3fd8",
+            "sha256": "sha256-KW8Bn+eeYJuAgNjEkK7BQmYZ1SXmOkHSr37YqpTCpAI=",
+            "sparseCheckout": [],
+            "type": "github"
+        },
+        "version": "5e80a146f75504c66c1ee20083335b41270f3fd8"
+    },
+    "lispm-kernel": {
+        "cargoLock": null,
+        "date": "2026-12-29",
+        "extract": null,
+        "name": "lispm-kernel",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "deepClone": false,
+            "fetchSubmodules": false,
+            "leaveDotGit": false,
+            "name": null,
+            "owner": "LispMachineLab",
+            "repo": "lispm-kernel",
+            "rev": "083595bb49691f75928e44c1828b1e4301060425",
+            "sha256": "sha256-bVkH7B4OMIm8QhW/rOX0YrYnQQsF8oHJZH68rsQRbXI=",
+            "sparseCheckout": [],
+            "type": "github"
+        },
+        "version": "083595bb49691f75928e44c1828b1e4301060425"
+    },
+    "lispm-ui": {
+        "cargoLock": null,
+        "date": "2026-12-30",
+        "extract": null,
+        "name": "lispm-ui",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "deepClone": false,
+            "fetchSubmodules": false,
+            "leaveDotGit": false,
+            "name": null,
+            "owner": "LispMachineLab",
+            "repo": "lispm-ui",
+            "rev": "528336ca1cf2a2af6b27c68c19f116b925f95f6f",
+            "sha256": "sha256-ebffeJCEes6GzR3VJGQmnvERsa3Fhu1tuu2cEqazhYw=",
+            "sparseCheckout": [],
+            "type": "github"
+        },
+        "version": "528336ca1cf2a2af6b27c68c19f116b925f95f6f"
+    },
     "lspx": {
         "cargoLock": null,
         "date": "2025-11-08",

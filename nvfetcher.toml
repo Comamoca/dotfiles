@@ -1064,3 +1064,22 @@ fetch.github = "eddof13/herdr.el"
 [efm-license-lint]
 src.git = "https://github.com/Comamoca/efm-license-lint"
 fetch.git = "https://github.com/Comamoca/efm-license-lint"
+
+# lispm-agent (Emacs の中で動く AI エージェント。LispM の本体)
+# 依存の lispm-ui / lispm-kernel / lispm-auth も別リポジトリなので、
+# emacs.nix で 4 つとも trivialBuild する。
+[lispm-agent]
+src.git = "https://github.com/LispMachineLab/lispm-agent"
+fetch.github = "LispMachineLab/lispm-agent"
+
+[lispm-ui]
+src.git = "https://github.com/LispMachineLab/lispm-ui"
+fetch.github = "LispMachineLab/lispm-ui"
+
+[lispm-kernel]
+src.git = "https://github.com/LispMachineLab/lispm-kernel"
+fetch.github = "LispMachineLab/lispm-kernel"
+
+[lispm-auth]
+src.git = "https://github.com/LispMachineLab/lispm-auth"
+fetch.github = "LispMachineLab/lispm-auth"

@@ -3077,6 +3077,15 @@ VALUE can be nil (skip), t (flag only), or a non-empty string (flag + value)."
 
 (leaf claude-shell)
 
+;; lispm-agent: Emacs の中で動く AI エージェント (LispM)。
+;; 会話は org ドキュメント、ツールは Elisp、承認は TODO 状態。
+;; パッケージは emacs.nix の lispm-agent / lispm-ui / lispm-kernel / lispm-auth。
+;; M-x lispm で現在のプロジェクトにエージェントを始める。
+(leaf lispm-agent
+  :commands (lispm lispm-resume lispm-switch lispm-ask-region)
+  :config
+  (lispm-mode-line-mode 1))
+
 (leaf dirvish)
 
 (leaf sparql-mode)
