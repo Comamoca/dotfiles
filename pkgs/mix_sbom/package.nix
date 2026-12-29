@@ -1,6 +1,6 @@
 {
   lib,
-  beamPackages,
+  beam28Packages,
   fetchFromGitHub,
 }:
 
@@ -8,11 +8,13 @@ let
   version = "0.10.0";
 
   # Upstream pins Erlang 28 / Elixir 1.19 in .tool-versions, and the escript is
-  # rebuilt from source here, so use the matching elixir in the package set
-  # (beamPackages defaults to 1.18).
-  beam = beamPackages.overrideScope (final: prev: {
-    elixir = prev.elixir_1_19;
-  });
+  # rebuilt from source here, so use the matching pair explicitly. The default
+  # beamPackages moves on to newer OTP releases, which Elixir 1.19 rejects.
+  beam = beam28Packages.overrideScope (
+    final: prev: {
+      elixir = prev.elixir_1_19;
+    }
+  );
 
   src = fetchFromGitHub {
     owner = "erlef";
@@ -45,13 +47,14 @@ in
     platforms = lib.platforms.unix;
     sourceProvenance = [ lib.sourceTypes.fromSource ];
   };
-}).overrideAttrs (old: {
-  # An escript is not self-contained: it re-executes itself through `escript`
-  # from the OTP installation it was built with, so that runtime has to be on
-  # PATH. This replaces mixRelease's postFixup, which only wires up the
-  # coreutils/gawk the releases it normally installs shell out to.
-  postFixup = ''
-    wrapProgram $out/bin/mix_sbom \
-      --prefix PATH : ${lib.makeBinPath [ beam.erlang ]}
-  '';
-})
+}).overrideAttrs
+  (old: {
+    # An escript is not self-contained: it re-executes itself through `escript`
+    # from the OTP installation it was built with, so that runtime has to be on
+    # PATH. This replaces mixRelease's postFixup, which only wires up the
+    # coreutils/gawk the releases it normally installs shell out to.
+    postFixup = ''
+      wrapProgram $out/bin/mix_sbom \
+        --prefix PATH : ${lib.makeBinPath [ beam.erlang ]}
+    '';
+  })
