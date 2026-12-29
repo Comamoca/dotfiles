@@ -3798,6 +3798,115 @@ vite の既定 (5173) とは別にする。他の blog ワークツリーの dev
 (defvar my/blog-dev-process-name "blog-dev"
   "`my/blog-dev' が起動するプロセス名。")
 
+;; キーマップは `define-derived-mode' が `blog-dev-mode-map' として作る。
+;; 別に defvar すると変数だけ差し替わってモードは親のマップを
+;; 使い続けるので、必ずモード定義の後に綴る。
+(define-derived-mode blog-dev-mode special-mode "BlogDev"
+  "Major mode for the *blog-dev* server log.
+
+\\{blog-dev-mode-map}"
+  :group 'convenience
+  ;; 末尾への自動追尾は opt-in (ウィンドウを分けて表示しないと意味がない)。
+  (setq-local my/blog-dev-follow nil)
+  (setq-local revert-buffer-function
+              (lambda (_ignore-auto _noconfirm) (my/blog-dev-restart)))
+  (setq-local header-line-format
+              '(:eval (my/blog-dev--header-line)))
+  ;; Emacs のキー探索は「バッファのローカルマップ → minor mode → evil の
+  ;; state map」の順。そのため overriding 宣言だけでは g/o/$/q が evil に食われる
+  ;; (2026-12-30 実測: key-binding が evil-record-macro などを返した)。
+  ;; バッファローカルな auxiliary map に写して minor の位置で勝たせる。
+  ;; これが compilation-mode / magit と同じ仕組み。
+  ;; overriding 宣言は全 state 一括 (nil = all) にする。normal と motion を
+  ;; 別々に呼ぶと [override-state] が後のもので上書きされ、normal 側の
+  ;; auxiliary map が作られず g/s/o/c/d が evil に食われたままになる。
+  (when (fboundp 'evil-normalize-keymaps)
+    (evil-make-overriding-map blog-dev-mode-map)
+    (evil-normalize-keymaps))
+  ;; `q' は special-mode の quit-window を継承するが、evil の
+  ;; `q' (evil-record-macro) が上と同名なので明示的に上書きする。
+  (when (fboundp 'evil-define-key*)
+    (evil-define-key* 'normal blog-dev-mode-map
+      (kbd "q") #'quit-window)))
+
+;; 1 文字キーは特殊バッファの慣習 (magit / compilation) に寄せる。
+;; `SPC' (スクロール) と `h' (describe-mode) は special-mode のものを残す。
+(define-key blog-dev-mode-map (kbd "g") #'my/blog-dev-restart)
+(define-key blog-dev-mode-map (kbd "s") #'my/blog-dev-start-or-stop)
+(define-key blog-dev-mode-map (kbd "o") #'my/blog-dev-open)
+(define-key blog-dev-mode-map (kbd "RET") #'my/blog-dev-open)
+(define-key blog-dev-mode-map (kbd "c") #'my/blog-dev-clear)
+(define-key blog-dev-mode-map (kbd "d") #'my/blog-dev-dired)
+(define-key blog-dev-mode-map (kbd "$") #'my/blog-dev-goto-end)
+(define-key blog-dev-mode-map (kbd "q") #'quit-window)
+;; ログを遡って読むバッファなので、末尾への自動追尾は明示したときだけ。
+(define-key blog-dev-mode-map (kbd "F") #'my/blog-dev-toggle-follow)
+(define-key blog-dev-mode-map (kbd "?") #'describe-mode)
+;; insert state と evil の無い環境用に C-c 系も用意する。
+(define-key blog-dev-mode-map (kbd "C-c C-g") #'my/blog-dev-restart)
+(define-key blog-dev-mode-map (kbd "C-c C-s") #'my/blog-dev-start-or-stop)
+(define-key blog-dev-mode-map (kbd "C-c C-o") #'my/blog-dev-open)
+(define-key blog-dev-mode-map (kbd "C-c C-c") #'my/blog-dev-start-or-stop)
+(define-key blog-dev-mode-map (kbd "C-c C-k") #'my/blog-dev-clear)
+(define-key blog-dev-mode-map (kbd "C-c C-f") #'my/blog-dev-toggle-follow)
+
+(defvar-local my/blog-dev-follow nil
+  "-nil 以外なら *blog-dev* の末尾へ自動追尾する。")
+
+(defun my/blog-dev--header-line ()
+  "`header-line-format' 用に状態とキーを 1 行で返す。"
+  (let* ((process (get-process my/blog-dev-process-name))
+         (state (cond ((and process (process-live-p process))
+                       (propertize "running" 'face 'success))
+                      (process
+                       (propertize (format "exit %d" (process-exit-status process))
+                                 'face 'error))
+                      (t (propertize "stopped" 'face 'shadow)))))
+    (format " %s  port %d  follow:%s   g:再起動 s:起動/停止 o:開く c:消去 d:dired q:閉じる ?:help"
+            state my/blog-dev-port (if my/blog-dev-follow "on" "off"))))
+
+(defun my/blog-dev-start-or-stop ()
+  "*blog-dev* で dev サーバーが動いていれば止め、止まっていれば起動する。"
+  (interactive)
+  (let ((process (get-process my/blog-dev-process-name)))
+    (if (and process (process-live-p process))
+        (my/blog-dev-stop)
+      (my/blog-dev))))
+
+(defun my/blog-dev-clear ()
+  "*blog-dev* のログを消す。サーバーは止めない。"
+  (interactive)
+  (with-current-buffer (get-buffer-create my/blog-dev-buffer-name)
+    (let ((inhibit-read-only t)
+          (process (get-process my/blog-dev-process-name)))
+      (erase-buffer)
+      ;; 以降の出力を point-min から書き直させる。
+      (when process
+        (set-marker (process-mark process) (point-min))))))
+
+(defun my/blog-dev-dired ()
+  "blog リポジトリのルートを dired で開く。"
+  (interactive)
+  (dired my/blog-dir))
+
+(defun my/blog-dev-goto-end ()
+  "*blog-dev* を表示しているウィンドウのカーソルを末尾へ移す。"
+  (interactive)
+  (dolist (window (get-buffer-window-list my/blog-dev-buffer-name nil t))
+    (with-selected-window window
+      (goto-char (point-max))
+      (recenter -1))))
+
+(defun my/blog-dev-toggle-follow ()
+  "*blog-dev* の末尾への自動追尾を切り替える。"
+  (interactive)
+  (with-current-buffer (get-buffer-create my/blog-dev-buffer-name)
+    (setq my/blog-dev-follow (not my/blog-dev-follow))
+    (when my/blog-dev-follow
+      (my/blog-dev-goto-end))
+    (force-mode-line-update)
+    (message "blog-dev follow: %s" (if my/blog-dev-follow "on" "off"))))
+
 (defun my/blog-dev--vp ()
   "blog が使う vp の実行ファイルを探す。
 リポジトリの node_modules/.bin/vp がワークスペースに固定された版なので
@@ -3813,13 +3922,20 @@ vite の既定 (5173) とは別にする。他の blog ワークツリーの dev
   (when-let ((buffer (process-buffer process)))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (let ((moving (= (point) (process-mark process))))
-          (save-excursion
-            (goto-char (process-mark process))
-            (insert output)
-            (set-marker (process-mark process) (point)))
-          (when moving
-            (goto-char (process-mark process))))
+        (let ((inhibit-read-only t))
+          ;; 末尾を見ていたときだけ追尾する (上にスクロールして読んでいる間は動かさない)。
+          (let ((following (or my/blog-dev-follow
+                               (let ((window (get-buffer-window buffer t)))
+                                 (and window
+                                      (>= (window-point window)
+                                          (process-mark process)))))))
+            (save-excursion
+              (goto-char (process-mark process))
+              (insert output)
+              (set-marker (process-mark process) (point)))
+            (when following
+              (dolist (window (get-buffer-window-list buffer nil t))
+                (set-window-point window (process-mark process))))))
         ;; vite は "Local:   http://localhost:5273/" の行で待ち受けを知らせる。
         ;; 一度拾ったら URL を記録して、以後の再出力では通知しない。
         (unless (process-get process 'blog-dev-url)
@@ -3834,10 +3950,12 @@ vite の既定 (5173) とは別にする。他の blog ワークツリーの dev
   (when-let ((buffer (process-buffer process)))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (save-excursion
-          (goto-char (point-max))
-          (insert (format "\n[%s] %s" (format-time-string "%H:%M:%S")
-                          (string-trim event))))))
+        (let ((inhibit-read-only t))
+          (save-excursion
+            (goto-char (point-max))
+            (insert (format "\n[%s] %s" (format-time-string "%H:%M:%S")
+                            (string-trim event)))))
+        (force-mode-line-update)))
     (unless (process-live-p process)
       (message "blog dev server が終了しました (%s) %s"
                (string-trim event) my/blog-dev-buffer-name))))
@@ -3870,9 +3988,18 @@ C-u C-u (または `my/blog-dev-restart') で起動し直す。"
              (process-connection-type nil)
              process)
         (with-current-buffer buffer
-          (goto-char (point-max))
-          (insert (format "\n$ %s dev --host 127.0.0.1 --port %d --strictPort  (%s)\n"
-                          vp my/blog-dev-port default-directory)))
+          ;; モードは 1 度だけ入れる。入れ直すとキルされたローカル変数
+          ;; (follow など) が初期値に戻る。
+          (unless (derived-mode-p 'blog-dev-mode)
+            (blog-dev-mode))
+          (let ((inhibit-read-only t))
+            (goto-char (point-max))
+            (insert (format "\n$ %s dev --host 127.0.0.1 --port %d --strictPort  (%s)\n"
+                            vp my/blog-dev-port default-directory))
+            ;; バッファを作ったばかりなら先頭の空行を落とす。
+            (goto-char (point-min))
+            (when (and (eolp) (not (eobp)))
+              (delete-char 1))))
         ;; --strictPort: ポートが埋まっていたら黙って別ポートへ移らず失敗させる。
         (setq process (start-process my/blog-dev-process-name buffer vp "dev"
                                      "--host" "127.0.0.1"
@@ -3882,6 +4009,8 @@ C-u C-u (または `my/blog-dev-restart') で起動し直す。"
         (set-process-sentinel process #'my/blog-dev--sentinel)
         ;; Emacs 終了時に「プロセスが生きているが残すか」を聞かない。
         (set-process-query-on-exit-flag process nil)
+        (with-current-buffer buffer
+          (force-mode-line-update))
         (message "blog dev server を起動しました (port %d, %s)"
                  my/blog-dev-port my/blog-dev-buffer-name)
         (when arg
