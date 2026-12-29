@@ -3774,6 +3774,87 @@ Emacs for seconds right after each save."
 (run-with-idle-timer 2 nil #'my/blog-refresh-tags)
 
 ;; ================================================
+;; Blog title search (org-ql)
+;; org-ql は見出し単位でしか検索しない。記事のタイトルは `#+TITLE:'
+;; というファイル先頭のキーワードで、見出しを持たない記事もあるので、
+;; 1 記事 = 1 見出しに写した索引バッファを作って `(heading ...)' で
+;; 検索する。見出しには BLOG_FILE プロパティで元ファイルを持たせる。
+;; ================================================
+
+(defun my/blog-title-from-file (file)
+  "Return the `#+TITLE:' value of blog post FILE, or nil.
+Only the leading keyword block is inspected, so a `#+TITLE:' inside
+a source block is never picked up."
+  (with-temp-buffer
+    (insert-file-contents file)
+    (goto-char (point-min))
+    (let (title)
+      (while (and (not title) (looking-at "#\\+"))
+        (when (looking-at "#\\+TITLE:[ \t]*\\(.*\\)$")
+          (setq title (string-trim (match-string-no-properties 1))))
+        (forward-line 1))
+      title)))
+
+(defun my/blog--title-index-buffer ()
+  "Return a temporary org buffer with one heading per blog post.
+The heading text is the post's `#+TITLE:' and the BLOG_FILE property
+holds the source file.  Posts without a title are skipped.
+
+バッファ名の先頭を空白にすると `org-ql-select' に hidden buffer として
+無視されるので注意 (実測で一度ハマった)。"
+  (let ((buffer (generate-new-buffer "*blog-title-index*")))
+    (with-current-buffer buffer
+      (insert "#+TITLE: blog titles\n\n")
+      (dolist (file (directory-files-recursively my/blog-tags-dir "\\.org\\'"))
+        (unless (string-prefix-p "flycheck_" (file-name-nondirectory file))
+          (let ((title (my/blog-title-from-file file)))
+            (when (and title (not (string-empty-p title)))
+              (insert (format "* %s\n:PROPERTIES:\n:BLOG_FILE: %s\n:END:\n\n"
+                              title file))))))
+      ;; org-mode-hook (flycheck や org-roam など) は走らせない。
+      (delay-mode-hooks (org-mode)))
+    buffer))
+
+(defun my/blog-search-titles (query)
+  "Search blog post titles matching QUERY with org-ql.
+QUERY is split on whitespace and every word must appear in the title.
+Matching is case-insensitive.  An empty QUERY matches every post.
+Return a list of (TITLE . FILE) in file name order."
+  (let ((words (split-string query "\\s-+" t))
+        (buffer (my/blog--title-index-buffer)))
+    (unwind-protect
+        (with-current-buffer buffer
+          (org-ql-select buffer `(heading ,@words)
+                         :action (lambda ()
+                                   (cons (substring-no-properties
+                                          (org-get-heading 'no-tags 'no-todo))
+                                         (org-entry-get nil "BLOG_FILE")))))
+      (kill-buffer buffer))))
+
+(defun my/blog-find-title ()
+  "Search blog post titles with org-ql and visit the selected post."
+  (interactive)
+  (let* ((query (read-string "Blog title: "))
+         (matches (my/blog-search-titles query)))
+    (pcase matches
+      ('nil (user-error "No blog title matches: %s" query))
+      (`((,title . ,file))
+       (find-file file)
+       (message "%s" title)
+       (car matches))
+      (_
+       (let* ((alist (mapcar (lambda (m)
+                               (cons (format "%s (%s)"
+                                             (car m)
+                                             (file-name-base (cdr m)))
+                                     (cdr m)))
+                             matches))
+              (choice (completing-read "Blog title: " alist nil t))
+              (entry (assoc choice alist)))
+         (find-file (cdr entry))
+         entry)))))
+
+;; ================================================
 ;; Blog dev server (`vp dev')
 ;; `M-x home-manager' と同じく start-process で外部コマンドを起動する。
 ;; 出力は *blog-dev* に出し、既定ではフレームを奪わない。
