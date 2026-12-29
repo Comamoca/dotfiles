@@ -41,6 +41,11 @@ in
       Type = "oneshot";
       Environment = [
         "FLAKE_WEEKLY_REPO=${homeDirectory}/.ghq/github.com/Comamoca/dotfiles"
+        # 無人で走るので、取得に認証を求めるリポジトリがあってもダイアログを出さない。
+        # nix はその input を今の版のままにして続行する。
+        "GIT_TERMINAL_PROMPT=0"
+        "GIT_ASKPASS=${pkgs.coreutils}/bin/false"
+        "SSH_ASKPASS_REQUIRE=never"
       ];
       ExecStart = "${flake-weekly}/bin/flake-weekly";
       TimeoutStartSec = "infinity";
