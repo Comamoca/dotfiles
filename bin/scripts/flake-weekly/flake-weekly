@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# flake-weekly: flake input を更新し、NixOS と home-manager の構成をビルドして
+# 自前ビルドのパスを Cachix に push する。flake-weekly.nix の systemd user timer が
+# 週 1 回起動する。switch はしない。
+#
+# 作業ツリーの flake.lock は、両方のビルドが通るまで書き換えない。更新後の lock は
+# 状態ディレクトリに作り、`--reference-lock-file` でビルドに使う。途中で誰かが
+# flake.nix / flake.lock を編集していたら上書きせず、状態ディレクトリに残す。
+# コミットもしない。
+#
+# push するもの: 自分 (このマシンか nixbuild.net) でビルドしたパス。ただし次は除く。
+#   - 再配布できない unfree パッケージと、それを参照するパス。評価時に
+#     allowUnfreePredicate が受け取った名前と、下の deny_re で判定する
+#   - 個人設定の塊 (home-manager-files, nixos-system など)
+# そのため構成のトップレベル自体はキャッシュに載らない (組み立てるだけなので速い)。
+#
+# 使い方: flake-weekly [--no-update] [--dry-run]
+#   --no-update  今の flake.lock のままビルドして push する
+#   --dry-run    push するパスを push-list.txt に書くだけで、push も lock の反映もしない
+#
+# 環境変数:
+#   FLAKE_WEEKLY_REPO        リポジトリ
+#   FLAKE_WEEKLY_CACHE       Cachix のキャッシュ名 (既定 comamoca)
+#   FLAKE_WEEKLY_TOKEN_FILE  Cachix のトークンだけを書いたファイル
+#   FLAKE_WEEKLY_SKIP        更新しない input (空白区切り、既定 shojiwm)
+set -euo pipefail
+
+repo="${FLAKE_WEEKLY_REPO:-$HOME/.ghq/github.com/Comamoca/dotfiles}"
+cache="${FLAKE_WEEKLY_CACHE:-comamoca}"
+token_file="${FLAKE_WEEKLY_TOKEN_FILE:-$HOME/.config/cachix/$cache.token}"
+skip="${FLAKE_WEEKLY_SKIP:-shojiwm}"
+state="${XDG_STATE_HOME:-$HOME/.local/state}/flake-weekly"
+
+# 評価時の unfree 判定に出てこない物。順に、fetchurl で取ったインストーラなど、
+# 独自の nixpkgs を使う flake input 由来の unfree、個人設定やアカウント情報。
+deny_re='[.](exe|msi|deb|rpm|dmg)$|^wp_[0-9]+x|^wallpapers|^honto'
+deny_re+='|^(droid|chatgpt|chatgpt-unwrapped|claude-code|claude-agent-sdk|claude-agent-acp|crush)-[0-9]'
+deny_re+='|[.]env$|token[.]yaml$|^hm_|^users-groups|^initrd|^nixbuild-ssh-config'
+deny_re+='|^(home-manager-(files|generation|path)|nixos-system-|system-path|etc$)'
+
+# これより小さいパス (設定ファイルやラッパー) は起点にしない。作り直すのは一瞬で、
+# 個人設定が多く混ざるため。大きいパスから参照されていれば一緒に push される。
+min_size=65536
+
+update=1
+dry_run=0
+for arg in "$@"; do
+  case $arg in
+  --no-update) update=0 ;;
+  --dry-run) dry_run=1 ;;
+  *)
+    echo "unknown argument: $arg" >&2
+    exit 64
+    ;;
+  esac
+done
+
+log() { echo "flake-weekly: $*" >&2; }
+
+mkdir -p "$state"
+exec 9>"$state/lock"
+if ! flock -n 9; then
+  log "already running"
+  exit 75
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+cd "$repo"
+new_lock="$state/flake.lock"
+before=$(cat flake.nix flake.lock | sha256sum)
+cp flake.lock "$tmp/old.lock"
+cp flake.lock "$new_lock"
+
+if [ "$update" = 1 ]; then
+  mapfile -t inputs < <(
+    jq -r --arg skip "$skip" \
+      '.nodes[.root].inputs | keys - ($skip | split(" ")) | .[]' flake.lock
+  )
+  log "updating ${#inputs[@]} inputs (skip: $skip)"
+  nix flake update "${inputs[@]}" --flake "$repo" --output-lock-file "$new_lock"
+fi
+
+lock_args=(--reference-lock-file "$new_lock" --no-write-lock-file)
+failed=()
+built=()
+
+# --out-link は GC root を兼ねる。次に成功するまで前回の結果が残る。
+build() {
+  local name=$1 attr=$2
+  log "building $name"
+  if nix build "$repo#$attr" "${lock_args[@]}" --keep-going --print-build-logs \
+    --out-link "$state/result-$name"; then
+    built+=("$(readlink -f "$state/result-$name")")
+  else
+    failed+=("build:$name")
+  fi
+}
+
+# 評価し直して、unfree かつ再配布不可のパッケージ名を trace で集める。
+# trace が出力に使う derivation はビルドした物と同じなので、名前で突き合わせられる。
+collect_unfree() {
+  local attr=$1 result=$2 out
+  # shellcheck disable=SC2016
+  out=$(nix eval --raw "$repo#$attr" "${lock_args[@]}" --apply '
+    c:
+    let
+      e = c.extendModules {
+        modules = [
+          ({ lib, ... }: {
+            nixpkgs.config = {
+              allowUnfree = lib.mkForce false;
+              allowUnfreePredicate = lib.mkForce (
+                p:
+                let
+                  licenses = lib.toList (p.meta.license or [ ]);
+                  name = p.name or "${p.pname}-${p.version}";
+                in
+                if lib.all (l: l.free or true || l.redistributable or false) licenses then
+                  true
+                else
+                  builtins.trace "UNFREE ${name}" true
+              );
+            };
+          })
+        ];
+      };
+    in
+    builtins.unsafeDiscardStringContext e.config.'"$result"'.drvPath
+  ' 2>"$tmp/eval.err") || {
+    cat "$tmp/eval.err" >&2
+    return 1
+  }
+  [ -n "$out" ] || return 1
+  sed -n 's/^trace: UNFREE //p' "$tmp/eval.err" >>"$tmp/unfree"
+}
+
+build nixos nixosConfigurations.NixOS.config.system.build.toplevel
+build home homeConfigurations.Home.activationPackage
+
+push() {
+  nix-store -qR "${built[@]}" | sort -u >"$tmp/closure"
+
+  # 自前ビルド = 署名が無いか、nixbuild.net の署名しか無いパス。
+  nix path-info --json --json-format 1 --stdin <"$tmp/closure" |
+    jq -r --argjson min "$min_size" 'to_entries[]
+      | select(.value.narSize >= $min)
+      | select((.value.signatures // []) | all(startswith("nixbuild.net/")))
+      | .key' | sort -u >"$tmp/own"
+
+  : >"$tmp/unfree"
+  collect_unfree nixosConfigurations.NixOS system.build.toplevel
+  collect_unfree homeConfigurations.Home home.activationPackage
+  sort -u -o "$tmp/unfree" "$tmp/unfree"
+  # 検出が黙って壊れると再配布不可の物が公開される。1 件も無ければ止める。
+  if [ ! -s "$tmp/unfree" ]; then
+    log "no unfree package detected, refusing to push"
+    return 1
+  fi
+
+  # 名前は "<name>" か "<name>-<output など>" で一致させる。
+  awk -v re="$deny_re" '
+    NR == FNR { unfree[$0]; next }
+    {
+      name = substr($0, 45)
+      hit = name ~ re
+      for (u in unfree) if (name == u || index(name, u "-") == 1) hit = 1
+      if (hit) print
+    }' "$tmp/unfree" "$tmp/closure" >"$tmp/denied"
+
+  # cachix push は参照先も含めて送るので、除外対象を参照するパスも外す。
+  xargs -r nix-store -q --referrers-closure <"$tmp/denied" | sort -u >"$tmp/tainted"
+  comm -23 "$tmp/own" "$tmp/tainted" >"$state/push-list.txt"
+  cp "$tmp/denied" "$state/denied.txt"
+  log "$(wc -l <"$state/push-list.txt") of $(wc -l <"$tmp/own") own paths to push" \
+    "($(wc -l <"$tmp/denied") paths denied)"
+  [ "$dry_run" = 0 ] || return 0
+
+  if [ ! -s "$token_file" ]; then
+    log "no Cachix token in $token_file"
+    return 1
+  fi
+  CACHIX_AUTH_TOKEN=$(<"$token_file") cachix push --omit-deriver "$cache" <"$state/push-list.txt"
+}
+
+if [ "${#built[@]}" -gt 0 ]; then
+  # `push || ...` と書くと push の中で set -e が無効になり、除外リストの作成に
+  # 失敗したまま push してしまう。サブシェルで実行して終了コードだけ見る。
+  set +e
+  (
+    set -e
+    push
+  )
+  rc=$?
+  set -e
+  [ "$rc" = 0 ] || failed+=("push")
+fi
+
+builds_ok=1
+for f in "${failed[@]}"; do
+  case $f in build:*) builds_ok=0 ;; esac
+done
+
+if [ "$dry_run" = 0 ] && [ "$builds_ok" = 1 ] && ! cmp -s "$new_lock" "$tmp/old.lock"; then
+  if [ "$(cat flake.nix flake.lock | sha256sum)" = "$before" ]; then
+    cp "$tmp/old.lock" "$state/flake.lock.previous"
+    cat "$new_lock" >flake.lock
+    log "flake.lock updated (previous: $state/flake.lock.previous)"
+  else
+    log "flake.nix or flake.lock changed during the run, kept the new lock in $new_lock"
+    failed+=("lock")
+  fi
+fi
+
+if [ "${#failed[@]}" -gt 0 ]; then
+  log "failed: ${failed[*]}"
+  exit 1
+fi
+log "done"

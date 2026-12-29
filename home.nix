@@ -314,6 +314,7 @@ rec {
     ./orca.nix
     ./cloudflare-os-service.nix
     ./vulnix-dashboard.nix
+    ./flake-weekly.nix
   ];
   nixpkgs.config = {
     allowUnfree = true;
