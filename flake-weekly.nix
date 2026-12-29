@@ -48,8 +48,8 @@ in
         "SSH_ASKPASS_REQUIRE=never"
       ];
       ExecStart = "${flake-weekly}/bin/flake-weekly";
-      # 通常は数時間で終わる。nixbuild.net との接続が無応答のまま残ると nix build は
-      # 自分では終わらないので (2026-12-30 実測)、上限を設けて失敗として通知する。
+      # 通常は数時間で終わる。何かで止まったまま翌週に残らないよう、上限を設けて
+      # 失敗として通知する。
       TimeoutStartSec = "12h";
       Nice = 19;
       IOSchedulingClass = "idle";

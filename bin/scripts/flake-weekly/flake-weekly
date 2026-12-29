@@ -84,6 +84,9 @@ if [ "$update" = 1 ]; then
 fi
 
 lock_args=(--reference-lock-file "$new_lock" --no-write-lock-file)
+# 入力のうち公開キャッシュにある物は nixbuild.net に直接取らせる。既定だと全部をこの
+# マシンから 1 件ずつ送るので、数 GB の入力になるとほかのビルドが順番待ちで止まる。
+build_args=(--option builders-use-substitutes true)
 failed=()
 built=()
 
@@ -91,7 +94,7 @@ built=()
 build() {
   local name=$1 attr=$2
   log "building $name"
-  if nix build "$repo#$attr" "${lock_args[@]}" --keep-going --print-build-logs \
+  if nix build "$repo#$attr" "${lock_args[@]}" "${build_args[@]}" --keep-going --print-build-logs \
     --out-link "$state/result-$name"; then
     built+=("$(readlink -f "$state/result-$name")")
   else
