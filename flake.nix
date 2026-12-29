@@ -218,11 +218,18 @@
         inputs.llm-agents.overlays.shared-nixpkgs
         inputs.go-overlay.overlays.default
         # inputs.quickshell.overlays.default  # dmsバンドル版と競合するため無効化
-        # openldap のフラッキーなテストをスキップ (bottles の依存)
+        # openldap のフラッキーなテストをスキップ (bottles の依存)。
+        # bottles が使う 32bit 版だけに絞る。64bit 版まで変えるとハッシュが変わり、
+        # 依存する kwin や plasma-desktop などが cache.nixos.org から取れず、
+        # nixpkgs を更新するたびにソースビルドになる。
         (final: prev: {
-          openldap = prev.openldap.overrideAttrs (_: {
-            doCheck = false;
-          });
+          openldap =
+            if prev.stdenv.hostPlatform.isi686 then
+              prev.openldap.overrideAttrs (_: {
+                doCheck = false;
+              })
+            else
+              prev.openldap;
         })
       ];
     in
