@@ -533,8 +533,8 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   ペンは窓に届かない（グラブ中のタップは config の `onPointerButton` に届く）。
 - パッチの元は ShojiWM の `feat/tablet-input` ブランチ。パッチを直接書き換えず、
   ブランチを直して `git diff d869cda -- src/shojiwm_lib/src` を flake.lock の rev に
-  当て直して作る。ブランチには回帰テスト（`src/shojiwm_rs/tests/tablet_*.rs`）と
-  Quint のモデル（`specs/quint/`、`check.sh` で検査）がある。
+  当て直して作る。ブランチには回帰テスト（`src/shojiwm_rs/tests/tablet_*.rs`）がある。Quint の
+  モデルは PR に含めず手元だけに置く（`specs/quint/`、`check.sh` で検査）。
   `pkgs/shojiwm/default.nix` は上流 `nix/package.nix` の結果に
   `overrideAttrs` でパッチを足すだけで、`.override` を保つ（上流モジュールの
   `xwayland` 上書きが通る）。ビルドは nixbuild.net で 15 分。
