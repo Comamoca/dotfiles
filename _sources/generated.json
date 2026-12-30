@@ -1013,6 +1013,21 @@
         },
         "version": "a25264bead36ea4cb8c6fe6ba3755508f5cb8d83"
     },
+    "quint-mode": {
+        "cargoLock": null,
+        "date": "2026-12-23",
+        "extract": null,
+        "name": "quint-mode",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-80MHgnBteDGNSRkk13rDrhvUYx/lUvve9Uu0BlQAdkY=",
+            "type": "url",
+            "url": "https://raw.githubusercontent.com/quint-co/quint/2cc1e378af2d6099e952de647182488c54e7d4be/editor-plugins/emacs/quint-mode.el"
+        },
+        "version": "2cc1e378af2d6099e952de647182488c54e7d4be"
+    },
     "rainbow-delimiters": {
         "cargoLock": null,
         "date": "2023-08-30",

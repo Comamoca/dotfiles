@@ -608,6 +608,15 @@
     };
     date = "2026-06-19";
   };
+  quint-mode = {
+    pname = "quint-mode";
+    version = "2cc1e378af2d6099e952de647182488c54e7d4be";
+    src = fetchurl {
+      url = "https://raw.githubusercontent.com/quint-co/quint/2cc1e378af2d6099e952de647182488c54e7d4be/editor-plugins/emacs/quint-mode.el";
+      sha256 = "sha256-80MHgnBteDGNSRkk13rDrhvUYx/lUvve9Uu0BlQAdkY=";
+    };
+    date = "2026-12-23";
+  };
   rainbow-delimiters = {
     pname = "rainbow-delimiters";
     version = "f40ece58df8b2f0fb6c8576b527755a552a5e763";

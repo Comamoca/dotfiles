@@ -46,6 +46,11 @@ fetch.url = "https://raw.githubusercontent.com/tkf/org-mode/$ver/lisp/ob-ledger.
 src.git = "https://github.com/dataphract/kdl-ts-mode"
 fetch.url = "https://raw.githubusercontent.com/dataphract/kdl-ts-mode/$ver/kdl-ts-mode.el"
 
+# quint-mode (形式仕様言語 Quint のメジャーモード。本体リポジトリに同梱)
+[quint-mode]
+src.git = "https://github.com/quint-co/quint"
+fetch.url = "https://raw.githubusercontent.com/quint-co/quint/$ver/editor-plugins/emacs/quint-mode.el"
+
 [slite]
 src.git = "https://github.com/tdrhq/slite"
 fetch.url = "https://raw.githubusercontent.com/tdrhq/slite/$ver/slite.el"

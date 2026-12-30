@@ -229,6 +229,13 @@ let
     buildInputs = with pkgs.emacsPackages; [ ];
   };
 
+  quint-mode = pkgs.emacsPackages.trivialBuild {
+    pname = "quint-mode";
+    version = "main";
+    src = sources.quint-mode.src;
+    buildInputs = with pkgs.emacsPackages; [ ];
+  };
+
   slite = pkgs.emacsPackages.trivialBuild {
     pname = "slite";
     version = "main";
@@ -758,6 +765,7 @@ in
 
     copilot
     kdl-ts-mode
+    quint-mode
     dotnet
     web-mode
     sharper

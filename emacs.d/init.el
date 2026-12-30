@@ -2150,6 +2150,13 @@ Forces re-root even if treemacs was already open on a different project."
 ;; KDL supports
 (leaf kdl-ts-mode)
 
+;; Quint support (.qnt)
+;; quint-mode.el は読み込まれた時点で初めて .qnt を auto-mode-alist に登録する。
+;; 遅延ロードできるように、ここで先に登録しておく。
+(leaf quint-mode
+  :commands quint-mode
+  :mode "\\.qnt\\'")
+
 ;; Gleam support
 ;; nixpkgs の tree-sitter-gleam 1.1.0 は echo 対応済みだがノード名が
 ;; bit_string_* のまま。ABI バージョンで "main" 扱いされると
