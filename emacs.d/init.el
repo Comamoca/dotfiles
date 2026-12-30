@@ -2761,6 +2761,11 @@ VALUE can be nil (skip), t (flag only), or a non-empty string (flag + value)."
 (leaf smudge
   )
 
+;; site-lisp はこのリポジトリで管理する自作 Elisp。
+;; ~/.emacs.d/lisp は .gitignore 済み (個人の置き場) なので、宣言として
+;; 残したいモジュールはこちらに置く。
+(add-to-list 'load-path "~/.emacs.d/site-lisp")
+
 ;; smudge OAuth 認証時に Firefox で認証画面を開く
 (add-to-list 'load-path "~/.emacs.d/lisp")
 (require 'smudge-oauth-browser)
@@ -3081,9 +3086,16 @@ VALUE can be nil (skip), t (flag only), or a non-empty string (flag + value)."
 ;; 会話は org ドキュメント、ツールは Elisp、承認は TODO 状態。
 ;; パッケージは emacs.nix の lispm-agent / lispm-ui / lispm-kernel / lispm-auth。
 ;; M-x lispm で現在のプロジェクトにエージェントを始める。
+;;
+;; モデルは OmniRoute (127.0.0.1:20128) 経由の claude-opus-5-6 / effort high。
+;; 上流の既定は anthropic 直 API + claude-opus-5-5 で、このマシンにはその
+;; API キーが無いので backend を差し替えないと "No model backend" で落ちる。
+;; 詳細と実測は emacs.d/site-lisp/my-lispm-omniroute.el。
 (leaf lispm-agent
   :commands (lispm lispm-resume lispm-switch lispm-ask-region)
   :config
+  (require 'my-lispm-omniroute)
+  (my/lispm-setup-omniroute)
   (lispm-mode-line-mode 1))
 
 (leaf dirvish)
@@ -3877,9 +3889,15 @@ Return a list of (TITLE . FILE) in file name order."
                                     :require-match t
                                     :history 'my/blog-find-title-history
                                     ;; 既定の async-wrap は perl スタイルの
-                                    ;; 入力分割 (# を差し込む) と indicator を
-                                    ;; 使う。タイトル検索には不要なので外す。
-                                    :async-wrap #'identity
+                                    ;; 入力分割 (# を差し込む) も入れる。
+                                    ;; タイトル検索には不要なので、
+                                    ;; indicator と refresh だけ残す。
+                                    :async-wrap
+                                    (lambda (async)
+                                      (consult--async-pipeline
+                                       async
+                                       (consult--async-indicator)
+                                       (consult--async-refresh)))
                                     :lookup (lambda (selected &rest _)
                                               (gethash selected files)))))
           (unless file
@@ -3975,7 +3993,7 @@ vite の既定 (5173) とは別にする。他の blog ワークツリーの dev
                        (propertize "running" 'face 'success))
                       (process
                        (propertize (format "exit %d" (process-exit-status process))
-                                 'face 'error))
+                                   'face 'error))
                       (t (propertize "stopped" 'face 'shadow)))))
     (format " %s  port %d  follow:%s   g:再起動 s:起動/停止 o:開く c:消去 d:dired q:閉じる ?:help"
             state my/blog-dev-port (if my/blog-dev-follow "on" "off"))))
@@ -4553,7 +4571,7 @@ Typing a new path is allowed; it is created if missing."
 
 (leaf olivetti
   ;; 未設定だと fill-column + 2 (72桁) になり狭いので、広げる
-  :custom ((olivetti-body-width . 122)))
+  :custom ((olivetti-body-width . 100)))
 
 ;; ディスプレイやウィンドウの幅が変わっても左右の余白を一定にする。
 ;; olivetti は本文幅しか指定できないため、幅の計算を差し替えて余白から逆算する。

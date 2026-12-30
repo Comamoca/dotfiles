@@ -59,6 +59,8 @@ emacs.d/nskk/
 emacs.d/themes/
 emacs.d/*.elc
 emacs.d/*.eln
+emacs.d/site-lisp/*.elc
+emacs.d/site-lisp/*.eln
 .aider*
 
 .mcp.json
