@@ -621,6 +621,9 @@ rec {
       };
       # Claude Code のグローバル指示 (~/.claude/CLAUDE.md)。out-of-store なので編集は即反映。
       ".claude/CLAUDE.md".source = symlink /${dotfiles}/config/claude/CLAUDE.md;
+      # jcode のグローバル指示。読み込み先は ~/AGENTS.md 固定で変更できない。
+      # 二重管理を避けるため、実体は Claude Code と共有する。
+      "AGENTS.md".source = symlink /${dotfiles}/config/claude/CLAUDE.md;
       # 現在のリポジトリに対応する org ファイルのパス・内容を表示する。
       ".bin/scripts/org-project" = {
         source = (symlink /${dotfiles}/bin/scripts/org-project);
