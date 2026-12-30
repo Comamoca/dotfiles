@@ -2,7 +2,7 @@
 
 新しい jcode セッションの既定は **`claude-opus-5-6` / effort `high`**。
 設定の正本は `~/.jcode/config.toml` の `[provider]`。このファイルは Nix 管理では
-ない (jcode 自身が書き換える) ので、リポジトリ側は手順と検査だけを置く。
+ない (jcode 自身が書き換える) ので、リポジトリ側には手順だけを置く。
 
 ```toml
 [provider]
@@ -78,40 +78,41 @@ $10.38 (`~/.jcode/provider_activity.json` の `openai-compatible:fireworks`)。
 
 ## 直し方
 
-ピンはプロセス env なので、設定ファイルをいくら直しても消えない。
-`jcode server reload --force` も**効かない**。reload は同じ env を引き継いで
-re-exec するだけで、`prepare_server_exec` が消すのは `JCODE_READY_FD` だけ
-(`server/reload.rs`)。
-
- therefore デーモンを綺麗な環境で起動し直す:
+ピンは稼働中デーモンのプロセス env なので、設定ファイルを直しても消えない。
+デーモンを graceful reload する:
 
 ```sh
-jcode server stop --force
 env -u JCODE_ACTIVE_PROVIDER -u JCODE_INITIAL_PROVIDER_EXPLICIT \
-    -u JCODE_OPENROUTER_MODEL -u JCODE_OPENROUTER_API_BASE \
-    -u JCODE_OPENROUTER_CACHE_NAMESPACE -u JCODE_OPENROUTER_ENV_FILE \
-    -u JCODE_OPENROUTER_STATIC_MODELS -u JCODE_OPENROUTER_TRANSPORT_STATE \
-    -u JCODE_RUNTIME_PROVIDER -u JCODE_SESSION_ID \
-    jcode server start
+    jcode --no-update server reload --force
 ```
 
-`server stop --force` は in-flight のセッションを落とす。jcode のセッションは
-ディスクに永続化されているので `/resume` で戻れるが、走行中のターンは切れる。
-**エージェントのシェルから実行すると自分自身のターンも切れる**ので、
-ユーザーのターミナルで実行するか、このセッションが終わってから行う。
+2026-12-31 に共有デーモンで実測した。同じデーモンに新規セッションを作ると、
+reload 前は `accounts/fireworks/models/qwen4-max`、reload 後は
+`claude-opus-5-6` / effort `high` だった。以前ここに「reload は効かない」と
+書いていたのは誤り。`server stop --force` は要らない。
 
-起動し直したら、そのターミナルで開いた新しいセッションは設定どおり
-Opus 5.6 (high) になる。既存セッションは自分のルートを持ち続けるので、
-必要なら `/model claude:claude-opus-5-6` で切り替える。
+reload は走行中のターンを中断してから自動で再開させる。`nix-collect-garbage` や
+`home-manager switch` を実行中のセッションがあるときは、終わるのを待つ。
+既存セッションは自分のモデルを持ち続けるので、必要なら
+`/model claude:claude-opus-5-6` で切り替える。
+
+OpenAI 互換プロバイダー (Fireworks など) にログインし直すと、ピンがまた
+張られることがある。そのときも同じ reload で直す。
 
 ## 検査
 
+新しいセッションを開いてモデル表示を見る。ログでも判別できる:
+
 ```sh
-bin/scripts/jcode-default-model/check
+grep -hE "Using initial provider|Applied default model" \
+  "$(ls -t ~/.jcode/logs/jcode-*.log | head -1)" | tail
 ```
 
-`~/.jcode/config.toml` の希望値と、稼働中デーモンの env ピンを両方読む。
-ピンが残っていれば FAIL で直し方を出す。秘密値は出さない。
+`Applied default model 'claude-oauth@claude-otter:claude-opus-5-6' from config`
+なら設定どおり。`Using initial provider 'Fireworks' from CLI/environment` なら
+ピンが残っている (`jcode-paseo-fireworks.service` のログにも出るので、
+`[srv:paseo-fireworks]` の行は除いて読む)。`jcode provider current` は
+デーモンを通らないので、この不具合の検査には使えない。
 
 ## Paseo 側は別サーバー
 
