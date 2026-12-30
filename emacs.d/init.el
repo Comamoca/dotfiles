@@ -1215,17 +1215,20 @@ The result is saved only if the buffer had no unsaved edits."
   :custom ((default-input-method . "japanease-skk")
            (skk-auto-insert-paren . t)
            (skk-comp-mode . t)
-           (skk-delete-implies-kakutei . nil))
+           (skk-delete-implies-kakutei . nil)
+           ;; ddskk 自身の確定・かな復帰キー (既定 C-j)。ミニバッファや isearch でも
+           ;; C-k に揃える。ddskk の読み込み時にキーマップへ入るのでここで設定する。
+           (skk-kakutei-key . "\C-k"))
   :config
   (skk-latin-mode 1)
   (global-set-key (kbd "C-x C-j") 'skk-mode)
   (global-set-key (kbd "<henkan>") 'skk-kakutei)
   (global-set-key (kbd "<muhenkan>") 'skk-latin-mode)
-  ;; evil の insert state で C-j = かな入力、C-l = 英数入力。
+  ;; evil の insert state で C-k = かな入力、C-l = 英数入力。
   ;; normal state の C-l は consult-line（consult の leaf で定義）。
-  ;; normal state の C-j は evil-scroll-down なので SKK は有効化しない。
+  ;; normal state の C-k は evil-scroll-up なので SKK は有効化しない。
   ;; evil の state map は skk のマイナーモードマップより優先されるため、
-  ;; ▽/▼ モード中の C-j は skk-kakutei に委ねて確定として振る舞わせる。
+  ;; ▽/▼ モード中の C-k は skk-kakutei に委ねて確定として振る舞わせる。
   (defun my/skk-kana ()
     "SKK のかな入力を有効にする。変換中なら確定する。"
     (interactive)
@@ -1239,9 +1242,8 @@ The result is saved only if the buffer had no unsaved edits."
       (skk-mode 1))
     (skk-latin-mode 1))
   (with-eval-after-load 'evil
-    (define-key evil-insert-state-map (kbd "C-j") #'my/skk-kana)
-    (define-key evil-insert-state-map (kbd "C-l") #'my/skk-latin)
-    (define-key evil-normal-state-map (kbd "C-j") #'evil-scroll-down)))
+    (define-key evil-insert-state-map (kbd "C-k") #'my/skk-kana)
+    (define-key evil-insert-state-map (kbd "C-l") #'my/skk-latin)))
 
 (leaf ddskk-posframe
   :global-minor-mode t)
