@@ -21,8 +21,11 @@
 ;; シェルの export に依存しない。
 ;;
 ;; 実測 (2026-12-30、OmniRoute 経由):
-;;   - モデル ID は claude-opus-5-6。`claude/' `cc/' の前置きも通るが、
-;;     effort 接尾辞付き (claude-opus-5-6-high など) は /v1/models には
+;;   - モデル ID は claude/claude-opus-5-6。`claude/' の前置きでプロバイダを
+;;     固定する。前置き無しの claude-opus-5-6 は OmniRoute が上流を選ぶので、
+;;     同じ ID でも別の接続に行くことがある (claude-haiku-5-5 は前置き無しだと
+;;     サブスク終了の opencode-go に当たって 403、claude/ 付きは 200)。
+;;   - effort 接尾辞付き (claude-opus-5-6-high など) は /v1/models には
 ;;     出るのに live catalog に無く 400 になる。effort はモデル名では
 ;;     なく `lispm-effort' (output_config.effort) で渡す。
 ;;   - `lispm-anthropic--updates-models' は opus-5-5 までしか一致しない
@@ -48,8 +51,10 @@
   :type 'string
   :group 'my-lispm)
 
-(defcustom my/lispm-model "claude-opus-5-6"
-  "LispM の既定モデル。`lispm-model' と backend の :model に入れる。"
+(defcustom my/lispm-model "claude/claude-opus-5-6"
+  "LispM の既定モデル。`lispm-model' と backend の :model に入れる。
+`claude/' は OmniRoute のプロバイダ前置き。これで接続を Claude に固定する
+(前置き無しだと OmniRoute が上流を選び、別プロバイダに当たることがある)。"
   :type 'string
   :group 'my-lispm)
 
