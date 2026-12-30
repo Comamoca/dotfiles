@@ -619,11 +619,11 @@ rec {
       ".bin/scripts/weave-api-key" = {
         source = (symlink /${dotfiles}/bin/scripts/weave-api-key);
       };
-      # Claude Code のグローバル指示 (~/.claude/CLAUDE.md)。out-of-store なので編集は即反映。
-      ".claude/CLAUDE.md".source = symlink /${dotfiles}/config/claude/CLAUDE.md;
-      # jcode のグローバル指示。読み込み先は ~/AGENTS.md 固定で変更できない。
-      # 二重管理を避けるため、実体は Claude Code と共有する。
-      "AGENTS.md".source = symlink /${dotfiles}/config/claude/CLAUDE.md;
+      # エージェント共通のグローバル指示。実体は config/agents/AGENTS.md の 1 つだけで、
+      # 各ツールが読む場所へ張る。out-of-store なので編集は switch なしで届く。
+      ".claude/CLAUDE.md".source = symlink /${dotfiles}/config/agents/AGENTS.md; # Claude Code
+      ".codex/AGENTS.md".source = symlink /${dotfiles}/config/agents/AGENTS.md; # Codex
+      "AGENTS.md".source = symlink /${dotfiles}/config/agents/AGENTS.md; # jcode (場所は固定)
       # 現在のリポジトリに対応する org ファイルのパス・内容を表示する。
       ".bin/scripts/org-project" = {
         source = (symlink /${dotfiles}/bin/scripts/org-project);
