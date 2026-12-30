@@ -48,4 +48,7 @@ with pkgs;
   ort
   efm-license-lint
   docker-sbx
+
+  # sprout: ブランチごとに独立した NixOS microVM を起動する (要 /dev/kvm)
+  sprout
 ]

@@ -122,6 +122,13 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # Git ブランチごとに独立した NixOS microVM を起動する開発環境ツール。
+    # 0.x で CLI や設定が変わりうるので、リリースタグで固定する。
+    sprout = {
+      url = "github:natsukium/sprout/v0.2.3";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # TypeScript(TSX) で設定する Wayland コンポジタ。niri と並ぶ別セッションとして
     # shojiwm.nix から使う。上流は毎日のように動くので、更新は
     # `nix flake update shojiwm` で意図して行い、ShojiWM セッションで
@@ -380,6 +387,17 @@
                     };
                     hunk = inputs.hunk.packages.${system}.default;
                     kakehashi = inputs.kakehashi.packages.${system}.default;
+                    # シェル補完の生成は v0.2.3 より後に上流へ入った。次のリリースに
+                    # 上げたら overrideAttrs ごと消す。
+                    sprout = inputs.sprout.packages.${system}.default.overrideAttrs (old: {
+                      nativeBuildInputs = old.nativeBuildInputs ++ [ final.installShellFiles ];
+                      postInstall = old.postInstall + ''
+                        installShellCompletion --cmd sprout \
+                          --bash <($out/bin/sprout completion bash) \
+                          --fish <($out/bin/sprout completion fish) \
+                          --zsh <($out/bin/sprout completion zsh)
+                      '';
+                    });
                     shinycolors-jacket = import ./pkgs/shinycolors-jacket { pkgs = final; };
                     inherit omnigent;
                     # paseo.nix が使う (inputs.nixpkgs-paseo のコメント参照)。
