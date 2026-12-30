@@ -3090,12 +3090,14 @@ VALUE can be nil (skip), t (flag only), or a non-empty string (flag + value)."
 ;; モデルは OmniRoute (127.0.0.1:20128) 経由の claude-opus-5-6 / effort high。
 ;; 上流の既定は anthropic 直 API + claude-opus-5-5 で、このマシンにはその
 ;; API キーが無いので backend を差し替えないと "No model backend" で落ちる。
+;; Fireworks と Ollama Cloud は直の OpenAI 互換 API を backend として足す。
+;; `/model' の provider 選択から切り替えられる。
 ;; 詳細と実測は emacs.d/site-lisp/my-lispm-omniroute.el。
 (leaf lispm-agent
   :commands (lispm lispm-resume lispm-switch lispm-ask-region)
   :config
   (require 'my-lispm-omniroute)
-  (my/lispm-setup-omniroute)
+  (my/lispm-setup-backends)
   (lispm-mode-line-mode 1))
 
 (leaf dirvish)
