@@ -2,7 +2,7 @@
 # (zwp_tablet_v2) 対応のパッチだけを足す。
 #
 # 上流の input.rs は TabletTool* の入力イベントを `_ => {}` で捨てているため、
-# Wacom などのペンが一切反応しない（AGENTS.md の ShojiWM セクション参照）。
+# Wacom などのペンが一切反応しない（skills/local/dotfiles-shojiwm/SKILL.md 参照）。
 # パッチは上流に取り込まれたら消す。
 {
   lib,

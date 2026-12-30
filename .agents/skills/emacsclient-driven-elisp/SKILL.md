@@ -132,12 +132,18 @@ nobody has opened a window on is exactly that state, so **every**
 `emacsclient -s coding -e ...` fails, including `(+ 1 2)`. The form never runs
 (verified: a side-effecting form left no trace).
 
-The message is *not* an init.el bug and not a stale socket. `emacsclient -t`
-fails the same way (a TTY frame is not a pgtk frame), and so does a pristine
-`emacs -Q --fg-daemon`.
+The message is *not* a stale socket. `emacsclient -t` fails the same way (a TTY
+frame is not a pgtk frame), and so does a pristine `emacs -Q --fg-daemon`.
 
-Fix: give the daemon one hidden frame. After this, plain `-e` works for the
-rest of the daemon's life.
+Emacs 32 (pgtk) の `server.el` は要求のたびに `pgtk-backend-display-class` を
+引数なしで呼ぶため、GUI フレームを 1 枚も持たないデーモンでは `emacsclient -e` が
+必ず失敗する (2026-10-30 ビルドで実測)。`emacs.d/init.el` の
+`my/pgtk-backend-display-class-safe` がこの経路を潰しているので、今この症状が出たら
+**古い init のまま動いている**と判断し、まず `systemctl --user restart emacs@coding` で
+デーモンを再起動する。
+
+Fallback, when a restart does not help: give the daemon one hidden frame. After
+this, plain `-e` works for the rest of the daemon's life.
 
 ```bash
 # 1. create a frame and hide it in the same round trip
@@ -224,5 +230,8 @@ daemon's package set must be rebuilt:
 ```bash
 home-manager switch --flake .#Home --impure
 ```
+
+Remind the user to run this (or the equivalent NixOS rebuild) after such a
+change.
 
 Then restart the Emacs daemon or reload its configuration as needed.

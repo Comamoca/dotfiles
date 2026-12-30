@@ -1,0 +1,117 @@
+---
+name: dotfiles-agent-clients
+description: Comamoca/dotfiles で AI エージェントのクライアント設定を変える前に読む。oh-my-openagent (config/omo/omo.jsonc) のモデル変更、DeepSeek Harness (dsh) の権限モード、omniroute-combos が生成する opencode / vix / droid / jcode のモデル一覧 (手で編集してはいけない) を扱う。
+---
+
+# エージェントのクライアント設定
+
+## oh-my-openagent (opencode) Configuration
+
+- **The active oh-my-openagent config is `~/.omo/omo.jsonc`**, sourced from
+  `config/omo/omo.jsonc` in this repo. `~/.omo/omo.jsonc` is an out-of-store
+  symlink, so edits apply without `home-manager switch`.
+- The legacy `~/.config/opencode/oh-my-opencode.json` (sourced from
+  `config/opencode/oh-my-opencode.json`) predates the 2026-07 opencode config
+  unification and has been removed from both places. **Do not recreate it for
+  model changes** — edit `config/omo/omo.jsonc` instead, otherwise changes will
+  not take effect.
+- Agent models are overridden per-harness under the `"[opencode]"` section of
+  `omo.jsonc`. `agents.<name>.model` sets the primary model; `fallback_models`
+  is only the runtime failover chain and does **not** determine the primary
+  model.
+- Model changes require restarting opencode (new session) to take effect.
+
+## DeepSeek Harness (dsh) Permission Mode
+
+dsh has **no `--yolo` CLI flag**. Sandbox mode and approval policy are derived
+only from the `DSH_PERMISSION_MODE` environment variable in
+`@deepseek-ai/dsh-base/cordis.patch.yml`:
+
+| `DSH_PERMISSION_MODE` | sandbox              | approval | meaning   |
+| --------------------- | -------------------- | -------- | --------- |
+| unset                 | `workspace-write`    | `ask`    | default   |
+| `read-only`           | `read-only`          | `ask`    | read-only |
+| `danger-full-access`  | `danger-full-access` | `never`  | yolo      |
+
+- **Always yolo**: `dsh-web` (`systemd.user.services.dsh-web` in `home.nix`) and
+  the `dty` fish abbreviation export `DSH_PERMISSION_MODE=danger-full-access`.
+  The Web instance is reachable via the `dsh.comamoca.dev` Cloudflare Tunnel, so
+  it is effectively an unauthenticated-by-policy, fully privileged shell.
+- Plain `dsh tui` (abbrev `dt`) keeps the defaults.
+- Mid-session switching uses `/permission danger-full-access`; that changes only
+  the current session, not the default for new ones.
+- An explicit `sandbox-policy.mode` / `approval.policy` in a profile's
+  `cordis.patch.yml` wins over the environment variable (the profile layer is
+  applied after the bundle layer).
+
+## OmniRoute Model Lists (opencode / vix / droid / jcode)
+
+- **dsh is no longer a combo consumer.** Every `~/.dsh/profiles/*/cordis.patch.yml`
+  points its `omniroute` provider at the weave-os router
+  (`http://127.0.0.1:18080/v1`, `apiKeyEnv: WEAVE_ROUTER_KEY`) and lists the
+  `ROUTER_MODEL_ID_MAP` catalogue IDs (`weave-os.nix`) **statically by hand**;
+  no profile uses `models: !!js`. `config/dsh/omniroute-provider.yml` is the
+  reference copy (see `docs/weave-router.md`). The generator still writes
+  `~/.dsh/omniroute-combos.json`, but nothing reads it. The dsh profiles are not
+  managed by Nix, so edit each profile's `cordis.patch.yml` directly.
+- **Do not hand-edit model lists** in `~/.config/opencode/opencode.json`
+  (`provider.omniroute.models`), in `~/.vix/providers.json` (the omniroute
+  provider's `models` array), or in `~/.factory/settings.json` (the
+  `customModels` entries whose `baseUrl` is the omniroute one) to add a combo.
+  Combos are generated from OmniRoute's `GET /v1/models` by
+  `bin/scripts/omniroute-combos/omniroute-combos` and consumed by
+  `config/opencode/plugins/omniroute-combos.ts` (opencode), the marker block in
+  `~/.jcode/config.toml`, the omniroute `models` array in
+  `~/.vix/providers.json` (vix; everything else in that file — provider
+  registration, `auth_logins`, other providers — is hand-maintained and the
+  generator never touches it), and the omniroute `customModels` entries in
+  `~/.factory/settings.json` (droid; other keys like `theme` and the user's own
+  custom models — those with a different `baseUrl` — are hand-maintained and the
+  generator never touches them: an omniroute entry whose `baseUrl` is edited by
+  hand stops matching and becomes a protected user entry).
+- The generator runs from `omniroute-combos.timer` (`omniroute.nix`). Run
+  `omniroute-combos --check` to see whether the client lists are stale.
+- vix (0.6.1, source-verified): model _selection_ is prefix-based
+  (`Registry.ParseModel`), and the Models tab (F3) live-discovers `local: true`
+  providers via `GET {base}/models` (`internal/daemon/local_providers.go`) —
+  combos were already selectable there (omniroute is `local: true`). What the
+  static `models` array actually feeds is **auto-compaction**:
+  `maybeAutoCompact` reads `Registry.ContextWindow(model)`, which consults only
+  the static catalogue (`internal/daemon/thread.go`,
+  `internal/providers/registry.go`) — an uncatalogued model silently disables
+  auto-compaction, and a stale window (the hand-written 200000 vs the real
+  1050000) fires the threshold ~5x early. The generator therefore distributes
+  live context windows per combo; because the registry is read only at daemon
+  startup (no hot reload), an update takes effect after
+  `systemctl --user restart vixd`. A missing, corrupt, or omniroute-less
+  `providers.json` makes the generator skip vix with a stderr note instead of
+  failing the other clients.
+- droid (Factory CLI, `llm-agents.droid`): custom models live in the
+  `customModels` array of `~/.factory/settings.json` (BYOK, docs.factory.ai →
+  Custom Models). The generator owns only the entries whose `baseUrl` is the
+  omniroute one; when the file (or the `customModels` key) is missing it creates
+  a minimal `{"customModels": [...]}` settings.json and droid adds its own keys
+  around it. Credentials go through `apiKeyHelper` pointing at
+  `~/.bin/scripts/omniroute-api-key` (deployed in `omniroute.nix`), which reads
+  the sops-rendered `/run/user/1000/omniroute.env` — dsh-style
+  `OMNIROUTE_API_KEY` shell export is **not** required, and no static key is
+  ever written to settings.json. Entries are
+  `provider: "generic-chat-completion-api"` (OpenAI Chat Completions) with
+  `maxContextLimit` / `maxOutputTokens` from the combo's live context window /
+  max output tokens (missing when the snapshot has none, e.g. `auto/noctx`).
+  `static-thrifty` is kept even if the combo disappears (same rule as jcode's
+  `$fixed`). droid reads settings.json per model resolution, so updates apply
+  without a daemon restart.
+- The generator writes the **home layer** (`~/.vix/providers.json`), which is
+  the only layer every consumer sees: the systemd `vixd` runs with
+  `WorkingDirectory=$HOME`, so its provider registry is home-only (`NewVixPaths`
+  layers `[home, cwd/.vix]`, later wins — source-verified). The `vix` client
+  (and an auto-spawned daemon, which inherits the client's cwd) additionally
+  overlays `<workdir>/.vix/providers.json`; a project-level omniroute entry with
+  its own `models` array would replace the home one wholesale for that process
+  (`mergeProvider`), so do not put omniroute `models` in a project
+  `.vix/providers.json` — it would fight the generator.
+- If you reintroduce a `!!js` expression in a dsh patch: dsh evaluates `!!js`
+  with `new Function(... "with(ctx) { eval(expr) }")` under YAML
+  `JSON_SCHEMA`: no `require` (use `process.getBuiltinModule`), no object
+  literals, and no colon-followed-by-space inside the expression.
