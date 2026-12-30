@@ -138,6 +138,27 @@ L=.agents/skills/verify-dotfiles/proof/result-homeConfigurations.Home.activation
 ls "$L/home-files/.emacs.d/site-lisp/"   # my-lispm-omniroute.el がある
 ```
 
+## デーモンへの適用
+
+coding と main の両方に適用済み (2026-12-30)。 main
+は再起動せず、フレームとバッファを保ったまま次の 3 式で入れた。
+
+```sh
+emacsclient -s main -e '(progn
+  (add-to-list (quote load-path) "~/.emacs.d/site-lisp")
+  (require (quote my-lispm-omniroute))
+  (my/lispm-setup-omniroute))'
+```
+
+`my/lispm-setup-omniroute` は再実行しても安全。backend
+エントリを置き換えるだけ。 既に走っているエージェント (`assistant@dotfiles`
+など) も次のターンから 新しいモデルになる。`lispm-agent-model*` が毎回
+`lispm-model` を見にいくため。 main の実エージェントから `READY` が返り、 call
+log も `provider: "claude"` / `effort: "high"` だった。
+
+init.el に配線してあるので、 次回 `systemctl --user restart emacs-main`
+したあとも同じ設定で上がる。
+
 ## モデルを変えるとき
 
 `my/lispm-model`、`my/lispm-effort`、`my/lispm-omniroute-url` は `defcustom`。
@@ -149,8 +170,8 @@ ls "$L/home-files/.emacs.d/site-lisp/"   # my-lispm-omniroute.el がある
 emacsclient -s coding -e '(progn (load "my-lispm-omniroute" nil t) (my/lispm-setup-omniroute))'
 ```
 
-エージェントは coding デーモンだけを使う。main には書き込まない。 main
-への反映はユーザーが `systemctl --user restart emacs-main` したとき。
+変更の検証は coding デーモンで行う。 main
+を触るのはユーザーに頼まれたときだけにする。
 
 ## 副次リクエスト
 
