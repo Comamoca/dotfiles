@@ -1,0 +1,19 @@
+# vulnix-dashboard 用の vulnix whitelist。
+# vulnix は名前とバージョンだけで NVD と照合するので、同名の別製品
+# (Haskell の envoy と Envoy Proxy など) が大量に当たる。誤検知と判断したら
+# ここに足す。書式は vulnix の README (Whitelist) を参照:
+#   https://github.com/nix-community/vulnix#whitelisting
+#
+# パッケージごと除外 (バージョン指定なしなら全バージョン):
+#   ["envoy"]
+#   comment = "Haskell の envoy ライブラリ。Envoy Proxy の CVE が誤マッチする"
+#
+# 特定の CVE だけ除外:
+#   ["ruby-3.4.11"]
+#   cve = ["CVE-2026-97229"]
+#   comment = "GitLab の CVE"
+#
+# until = "2027-01-01" を付けると期限付きになる (期限後は再び報告される)。
+#
+# whitelist 済みの項目はダッシュボードでは件数から外れ、パッケージに
+# "whitelist N" のタグが付く。

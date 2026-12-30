@@ -76,37 +76,63 @@ claude / codex / opencode / dsh などはプロファイル側の PATH にある
 ## jcode
 
 Paseo に組み込みの jcode プロバイダーは無いので、ACP のカスタムプロバイダー
-(`agents.providers.jcode`) として登録している。Paseo は `jcode acp` を起動し、
-それが Paseo 専用の jcode サーバー `jcode-paseo.service`
-(`/run/user/1000/jcode-paseo.sock`、既定モデル `claude-opus-5-6`) に繋がる。
+として 2 つ登録している。
+
+| プロバイダー    | systemd unit              | ソケット                              | 既定モデル                             |
+| --------------- | ------------------------- | ------------------------------------- | -------------------------------------- |
+| `jcode`         | `jcode-paseo`             | `/run/user/1000/jcode-paseo.sock`     | `claude-opus-5-6` (Claude OAuth)       |
+| `jcode-fireworks` | `jcode-paseo-fireworks` | `/run/user/1000/jcode-paseo-fw.sock`  | `accounts/fireworks/models/qwen4-max`  |
+
+`jcode-fireworks` は Claude の 5 時間枠が尽きている間の逃げ道。Claude が
+尽きると jcode は「No tokens/providers left ... Anthropic ... 429」で失敗する
+(2026-12-30 実測)。TUI なら `/model` でプロバイダーごと切り替えられるが、
+Paseo からはモデル名しか渡せない。jcode のモデル名は `auto` 解決で
+OpenRouter に化ける (`-m accounts/fireworks/models/...` でも 401 になる) ので、
+プロバイダーを `--provider fireworks` で固定したサーバーを別ソケットに立て、
+Paseo 側のプロバイダーも分けている。
+
+Paseo は `jcode acp` を起動し、それがそのソケットの jcode サーバーに繋がる。
+`jcode acp` に `--provider` / `--model` を付けても効かない (サーバーの既定が使われる。
+2026-12-30 実測) ので、プロバイダーの切り替えはサーバー側の起動引数でしか
+できない。
 
 普段の TUI が使う共有サーバーには繋がない。新しいセッションの既定が共有サーバー側の
 プロバイダーになり、Claude のモデルを選んでも OpenRouter 互換側に送られて失敗した。
-`jcode acp` に `--provider` / `--model` を付けても変わらない (2026-12-26 実測)。
+
+jcode サーバーはクライアントが 0 のまま 5 分経つと idle 終了する (exit 44、
+`IDLE_TIMEOUT_SECS` は固定で設定不可)。実行中のエージェントは acp 接続を保つので
+落ちない。ユニットは `Restart=always` で戻すため `NRestarts` が 12/時ずつ増えるが
+異常ではない。`--debug-socket` を付けても idle 終了は止まらなかった (実測)。
+ソケットが無い瞬間にエージェントが始まった場合は `jcode acp` 自身が同じソケットに
+サーバーを生やす (「Starting server...」) ので待たされない。
 
 activation は既存の `~/.paseo/config.json` を触らないので、既存環境には次で登録する。
 `agents.providers.jcode` を直接指定すると `config set` が失敗するため、
 `agents.providers` を丸ごと渡す (他のプロバイダー設定があれば一緒に書く)。
 
 ```sh
-paseo daemon config set agents.providers '{"jcode":{"extends":"acp","label":"Jcode","description":"Jcode (ACP)","command":["/home/coma/.jcode/builds/stable/jcode","--socket","/run/user/1000/jcode-paseo.sock","acp"],"additionalModels":[{"id":"claude-opus-5-6","label":"Claude Opus 5.6","isDefault":true}]}}'
+paseo daemon config set agents.providers '{"jcode":{"extends":"acp","label":"Jcode","description":"Jcode (ACP)","command":["/home/coma/.jcode/builds/stable/jcode","--socket","/run/user/1000/jcode-paseo.sock","acp"],"additionalModels":[{"id":"claude-opus-5-6","label":"Claude Opus 5.6","isDefault":true}]},"jcode-fireworks":{"extends":"acp","label":"Jcode (Fireworks)","description":"Jcode (ACP, Fireworks)","command":["/home/coma/.jcode/builds/stable/jcode","--socket","/run/user/1000/jcode-paseo-fw.sock","acp"],"additionalModels":[{"id":"accounts/fireworks/models/qwen4-max","label":"Fireworks qwen4-max","isDefault":true}]}}'
 ```
 
-使うときは Web UI でプロバイダーに Jcode を選ぶか、CLI で次のように実行する。
+使うときは Web UI でプロバイダーに Jcode / Jcode (Fireworks) を選ぶか、CLI で次のように実行する。
 
 ```sh
 paseo run --provider jcode "テストを実行して"
+paseo run --provider jcode-fireworks "テストを実行して"
 ```
 
-jcode を更新したら `systemctl --user restart jcode-paseo` で反映する。
+jcode を更新したら `systemctl --user restart jcode-paseo jcode-paseo-fireworks` で反映する。
 
 ## 確認
 
 ```sh
-systemctl --user status paseo jcode-paseo
+systemctl --user status paseo jcode-paseo jcode-paseo-fireworks
 journalctl --user -u paseo -n 50
 curl -sI http://127.0.0.1:16119/
 paseo daemon status
+paseo provider ls
+paseo provider models jcode
+paseo provider models jcode-fireworks
 ```
 
 起動直後は同梱プラグインの読み込みが終わるまで `/ws` が 503 を返し、`paseo` も

@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vulnix dashboard</title>
+<link rel="icon" href="data:,">
+<!--
+  vulnix-dashboard-scan が書き出す report.json を読んで描画するだけの静的ページ。
+  vulnix-dashboard-web (python http.server, 127.0.0.1:10010) が同じディレクトリを配信する。
+  外部リソースは読まない (オフラインでも動く)。
+-->
+<style>
+:root {
+  --bg: #f7f7f5; --surface: #ffffff; --border: #e2e2dd; --text: #1d1d1b; --muted: #6b6b66;
+  --accent: #3b5bdb; --crit: #c92a2a; --high: #d9480f; --med: #b08900; --low: #2b8a3e; --none: #868e96;
+  --new: #7048e8; --chip: #f1f1ee;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141413; --surface: #1d1d1b; --border: #33332f; --text: #ececea; --muted: #9a9a94;
+    --accent: #91a7ff; --crit: #ff6b6b; --high: #ff922b; --med: #fcc419; --low: #69db7c; --none: #adb5bd;
+    --new: #b197fc; --chip: #2a2a27;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.5 system-ui, -apple-system, "Noto Sans JP", sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+.meta { color: var(--muted); font-size: 12px; word-break: break-all; }
+.meta code { font-size: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 20px 0; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+.tile .label { color: var(--muted); font-size: 12px; }
+.tile .value { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .sub { color: var(--muted); font-size: 12px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 12px; }
+.controls label { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); }
+select, input[type=search] { font: inherit; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+input[type=search] { min-width: 200px; flex: 1; }
+.count { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+details.pkg { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px; }
+details.pkg > summary { list-style: none; cursor: pointer; padding: 8px 12px;
+  display: grid; grid-template-columns: 56px 1fr auto; gap: 12px; align-items: center; }
+details.pkg > summary::-webkit-details-marker { display: none; }
+details.pkg[open] > summary { border-bottom: 1px solid var(--border); }
+.score { font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; border-radius: 4px;
+  padding: 2px 0; color: #fff; }
+.sev-crit { background: var(--crit); } .sev-high { background: var(--high); }
+.sev-med { background: var(--med); color: #1d1d1b; } .sev-low { background: var(--low); } .sev-none { background: var(--none); }
+.name { font-weight: 600; word-break: break-all; }
+.tags { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.tag { font-size: 11px; font-weight: 500; padding: 0 6px; border-radius: 10px; background: var(--chip); color: var(--muted); }
+.tag.rt { color: var(--accent); } .tag.new { color: #fff; background: var(--new); }
+.n { color: var(--muted); font-size: 12px; white-space: nowrap; }
+table { width: 100%; border-collapse: collapse; }
+td { padding: 6px 12px; vertical-align: top; border-top: 1px solid var(--border); }
+tr:first-child td { border-top: 0; }
+td.id { white-space: nowrap; width: 1%; }
+td.id a { color: var(--accent); text-decoration: none; font-family: ui-monospace, monospace; font-size: 12px; }
+td.sc { width: 1%; }
+td.sc .score { display: inline-block; width: 40px; font-size: 12px; }
+td.desc { color: var(--muted); font-size: 13px; }
+.drv { padding: 6px 12px 10px; color: var(--muted); font-size: 11px; font-family: ui-monospace, monospace; word-break: break-all; }
+.empty, .error { padding: 32px; text-align: center; color: var(--muted); background: var(--surface);
+  border: 1px dashed var(--border); border-radius: 8px; }
+.error { color: var(--crit); }
+@media (max-width: 600px) {
+  details.pkg > summary { grid-template-columns: 48px 1fr; }
+  .n { grid-column: 2; }
+  td.desc { display: block; padding-top: 0; border-top: 0; }
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>vulnix dashboard</h1>
+  <div class="meta" id="meta">読み込み中…</div>
+  <div class="tiles" id="tiles"></div>
+  <div class="controls">
+    <label>範囲
+      <select id="scope">
+        <option value="runtime">実行時クロージャのみ</option>
+        <option value="all">ビルド時も含む</option>
+      </select>
+    </label>
+    <label>重大度
+      <select id="sev">
+        <option value="0">すべて</option>
+        <option value="4">Medium 以上</option>
+        <option value="7">High 以上</option>
+        <option value="9">Critical のみ</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="newonly"> 新規のみ</label>
+    <input type="search" id="q" placeholder="パッケージ名 / CVE / 説明で絞り込み">
+  </div>
+  <div class="count" id="count"></div>
+  <div id="list"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const sevClass = (s) => s == null ? 'sev-none' : s >= 9 ? 'sev-crit' : s >= 7 ? 'sev-high' : s >= 4 ? 'sev-med' : 'sev-low';
+const fmt = (s) => s == null ? '–' : s.toFixed(1);
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtDate = (iso) => iso ? new Date(iso).toLocaleString('ja-JP') : '–';
+
+let report = null;
+
+function loadPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem('vulnix-dashboard') || '{}');
+    if (p.scope) $('scope').value = p.scope;
+    if (p.sev) $('sev').value = p.sev;
+  } catch (_) {}
+}
+function savePrefs() {
+  try { localStorage.setItem('vulnix-dashboard', JSON.stringify({ scope: $('scope').value, sev: $('sev').value })); } catch (_) {}
+}
+
+function tiles(all) {
+  // whitelist で全件除外されたパッケージ (cves が空) は数えない
+  const pkgs = all.filter((p) => p.cves.length > 0);
+  const rt = pkgs.filter((p) => p.runtime);
+  const rtCves = rt.flatMap((p) => p.cves);
+  const allCves = pkgs.flatMap((p) => p.cves);
+  const cnt = (cs, lo, hi = 99) => cs.filter((c) => (c.score ?? 0) >= lo && (c.score ?? 0) < hi).length;
+  const items = [
+    ['実行時の該当パッケージ', rt.length, `全体 ${pkgs.length}`],
+    ['Critical (実行時)', cnt(rtCves, 9), `全体 ${cnt(allCves, 9)}`],
+    ['High (実行時)', cnt(rtCves, 7, 9), `全体 ${cnt(allCves, 7, 9)}`],
+    ['新規 (前回比)', report.first_run ? '–' : allCves.filter((c) => c.new).length,
+      report.first_run ? '初回実行' : `前回 ${fmtDate(report.previous_generated_at)}`],
+  ];
+  $('tiles').innerHTML = items.map(([l, v, s]) =>
+    `<div class="tile"><div class="label">${esc(l)}</div><div class="value">${esc(v)}</div><div class="sub">${esc(s)}</div></div>`).join('');
+}
+
+function render() {
+  if (!report) return;
+  savePrefs();
+  const scope = $('scope').value, minSev = Number($('sev').value), newOnly = $('newonly').checked;
+  const q = $('q').value.trim().toLowerCase();
+  const rows = [];
+  for (const p of report.packages) {
+    if (scope === 'runtime' && !p.runtime) continue;
+    let cves = p.cves.filter((c) => (c.score ?? 0) >= minSev && (!newOnly || c.new));
+    if (q && !p.name.toLowerCase().includes(q)) {
+      cves = cves.filter((c) => c.id.toLowerCase().includes(q) || c.description.toLowerCase().includes(q));
+    }
+    if (cves.length === 0) continue;
+    rows.push({ p, cves, max: Math.max(...cves.map((c) => c.score ?? 0)) });
+  }
+  rows.sort((a, b) => b.max - a.max || a.p.name.localeCompare(b.p.name));
+  const total = rows.reduce((n, r) => n + r.cves.length, 0);
+  $('count').textContent = `${rows.length} パッケージ / ${total} 件`;
+  if (rows.length === 0) { $('list').innerHTML = '<div class="empty">条件に一致する脆弱性はありません</div>'; return; }
+  $('list').innerHTML = rows.map(({ p, cves, max }) => {
+    const hasNew = cves.some((c) => c.new);
+    const wl = p.whitelisted.length ? `<span class="tag">whitelist ${p.whitelisted.length}</span>` : '';
+    return `<details class="pkg">
+      <summary>
+        <span class="score ${sevClass(max)}">${fmt(max)}</span>
+        <span><span class="name">${esc(p.name)}</span><span class="tags">
+          ${p.runtime ? '<span class="tag rt">runtime</span>' : '<span class="tag">build</span>'}
+          ${hasNew ? '<span class="tag new">NEW</span>' : ''}${wl}</span></span>
+        <span class="n">${cves.length} CVE</span>
+      </summary>
+      <table>${cves.map((c) => `<tr>
+        <td class="sc"><span class="score ${sevClass(c.score)}">${fmt(c.score)}</span></td>
+        <td class="id"><a href="https://nvd.nist.gov/vuln/detail/${esc(c.id)}" target="_blank" rel="noopener">${esc(c.id)}</a>
+          ${c.new ? '<span class="tag new">NEW</span>' : ''}</td>
+        <td class="desc">${esc(c.description)}</td></tr>`).join('')}</table>
+      <div class="drv">${p.derivations.map(esc).join('<br>')}</div>
+    </details>`;
+  }).join('');
+}
+
+async function load() {
+  try {
+    const res = await fetch('report.json', { cache: 'no-store' });
+    if (res.status === 404) throw new Error('report.json がまだありません。systemctl --user start vulnix-dashboard-scan で初回スキャンを実行してください。');
+    if (!res.ok) throw new Error(`report.json の取得に失敗しました (HTTP ${res.status})`);
+    report = await res.json();
+  } catch (e) {
+    $('meta').textContent = '';
+    $('list').innerHTML = `<div class="error">${esc(e.message)}</div>`;
+    return;
+  }
+  $('meta').innerHTML = `最終スキャン ${esc(fmtDate(report.generated_at))} ・ vulnix ${esc(report.vulnix_version)}`
+    + (report.whitelist ? ` ・ whitelist <code>${esc(report.whitelist)}</code>` : '')
+    + `<br><code>${esc(report.target)}</code>`;
+  tiles(report.packages);
+  render();
+}
+
+loadPrefs();
+for (const id of ['scope', 'sev', 'newonly']) $(id).addEventListener('change', render);
+$('q').addEventListener('input', render);
+load();
+</script>
+</body>
+</html>

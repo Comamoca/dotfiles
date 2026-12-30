@@ -61,8 +61,13 @@ let
   # 頻繁に差し替わるので、jcode 自身が管理する stable を使う。
   jcodeBin = "${home}/.jcode/builds/stable/jcode";
   jcodeModel = "claude-opus-5-6";
+  # Claude の 5 時間枠が尽きている間の逃げ道。jcode は `--model` だけで
+  # プロバイダーを跨げない (auto 解決で OpenRouter に化ける) ので、
+  # Fireworks 用はプロバイダーを固定したサーバーを別ソケットで持つ。
+  jcodeFireworksModel = "accounts/fireworks/models/qwen4-max";
   # Paseo の config.json は変数を展開しないので絶対パスで書く (uid 1000 固定)。
   jcodeSocket = "/run/user/1000/jcode-paseo.sock";
+  jcodeFireworksSocket = "/run/user/1000/jcode-paseo-fw.sock";
 
   # 初回だけ置く config.json。既存ファイルは Paseo 側の変更を残すため触らない。
   # 既存環境へのプロバイダー追加は docs/paseo.md の手順で行う。
@@ -96,6 +101,24 @@ let
         }
       ];
     };
+    agents.providers.jcode-fireworks = {
+      extends = "acp";
+      label = "Jcode (Fireworks)";
+      description = "Jcode (ACP, Fireworks)";
+      command = [
+        jcodeBin
+        "--socket"
+        jcodeFireworksSocket
+        "acp"
+      ];
+      additionalModels = [
+        {
+          id = jcodeFireworksModel;
+          label = "Fireworks qwen4-max";
+          isDefault = true;
+        }
+      ];
+    };
   };
 in
 {
@@ -113,6 +136,11 @@ in
   '';
 
   # Paseo 専用の jcode サーバー。普段の TUI の共有サーバーとは別プロセス。
+  #
+  # 5 分クライアントが無いと jcode サーバーは idle 終了する (exit 44、固定値)。
+  # 実行中のエージェントは acp 接続を保つので落ちない。Restart=always で
+  # すぐ戻す。ソケットが無い瞬間に acp が起動された場合は acp 側が同じ
+  # ソケットにサーバーを生やすので、待たされはしない。
   systemd.user.services.jcode-paseo = {
     Unit = {
       Description = "Jcode server for Paseo (${jcodeSocket})";
@@ -124,6 +152,29 @@ in
     Service = {
       Type = "simple";
       ExecStart = "${jcodeBin} --socket ${jcodeSocket} --no-update --provider claude --model ${jcodeModel} serve --server-name paseo";
+      WorkingDirectory = home;
+      Environment = [
+        "PATH=${home}/.bin:${home}/.local/bin:${config.home.profileDirectory}/bin:/run/wrappers/bin:/run/current-system/sw/bin:/usr/bin:/bin"
+      ];
+      Restart = "always";
+      RestartSec = 5;
+      LimitNOFILE = 65536;
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
+  # Fireworks 固定の jcode サーバー。Claude の枠が尽きたとき用。
+  systemd.user.services.jcode-paseo-fireworks = {
+    Unit = {
+      Description = "Jcode server for Paseo, Fireworks (${jcodeFireworksSocket})";
+      After = [ "network-online.target" ];
+      Wants = [ "network-online.target" ];
+      # switch で実行中のエージェントを落とさない。
+      X-SwitchMethod = "keep-old";
+    };
+    Service = {
+      Type = "simple";
+      ExecStart = "${jcodeBin} --socket ${jcodeFireworksSocket} --no-update --provider fireworks --model ${jcodeFireworksModel} serve --server-name paseo-fireworks";
       WorkingDirectory = home;
       Environment = [
         "PATH=${home}/.bin:${home}/.local/bin:${config.home.profileDirectory}/bin:/run/wrappers/bin:/run/current-system/sw/bin:/usr/bin:/bin"

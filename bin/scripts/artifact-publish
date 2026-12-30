@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# artifact-publish — エージェントが作った HTML などを orangepi5 に置いて
+# https://artifacts.comamoca.dev/ で他の端末から見られるようにする。
+#
+#   artifact-publish <file|dir> [slug]   公開して URL を出力する
+#   artifact-publish --list              公開済みの slug を新しい順に出す
+#   artifact-publish --rm <slug>         削除する
+#
+# - slug を省略すると YYYYMMDD-<名前>-<乱数4桁> を作る (毎回新しい URL)。
+#   同じ slug を渡すと上書きする (URL を変えずに更新できる)。
+# - 単一の .html は <slug>/index.html として置き、URL は <slug>/ になる。
+#   それ以外の単一ファイルは <slug>/<ファイル名> のまま置く。
+#   ディレクトリは中身を <slug>/ に同期する (index.html を入れておくこと)。
+# - 全ページが同じオリジン (orangepi5/artifacts.nix)。信用できない HTML は置かない。
+#
+# 接続先: まず LAN (192.168.10.250) を試し、届かなければ Cloudflare Tunnel
+# 経由の orangepi5-cf (~/.ssh/config) に切り替える。Tailscale SSH は check
+# 認証で止まるので使わない (flake.nix の deploy.nodes.orangepi5 参照)。
+# ARTIFACTS_SSH_HOST で接続先を固定できる。
+set -euo pipefail
+# 下の SC2029 (リモートコマンドをクライアント側で展開) の抑制は意図どおり:
+# 展開するのは固定の remote_root と check_slug 済みの slug だけ。
+
+base_url="${ARTIFACTS_BASE_URL:-https://artifacts.comamoca.dev}"
+remote_root="/var/lib/artifacts"
+lan_host="coma@192.168.10.250"
+cf_host="orangepi5-cf"
+ssh_opts=(-o BatchMode=yes -o IdentitiesOnly=yes -i "$HOME/.ssh/id_ed25519")
+
+die() {
+  printf 'artifact-publish: %s\n' "$*" >&2
+  exit 1
+}
+
+usage() {
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+  exit "${1:-0}"
+}
+
+pick_host() {
+  if [ -n "${ARTIFACTS_SSH_HOST:-}" ]; then
+    printf '%s\n' "$ARTIFACTS_SSH_HOST"
+  elif ssh "${ssh_opts[@]}" -o ConnectTimeout=3 "$lan_host" true 2>/dev/null; then
+    printf '%s\n' "$lan_host"
+  else
+    printf '%s\n' "$cf_host"
+  fi
+}
+
+# slug はパスの 1 要素としてそのまま使うので、安全な文字だけに絞る。
+check_slug() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "slug に使えない文字があります: $1"
+  # glanty/ は orangepi5 の notes-render が生成する (orangepi5/notes.nix)。
+  [ "$1" != "glanty" ] || die "slug \"glanty\" は notes-render 用に予約されています"
+}
+
+make_slug() {
+  local name rand
+  name="$(basename "$1")"
+  name="${name%.*}"
+  name="$(printf '%s' "$name" | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^[-.]*//; s/-*$//' | cut -c1-40)"
+  [ -n "$name" ] || name="artifact"
+  rand="$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"
+  printf '%s-%s-%s\n' "$(date +%Y%m%d)" "$name" "$rand"
+}
+
+[ $# -ge 1 ] || usage 1
+
+case "$1" in
+  -h | --help)
+    usage 0
+    ;;
+  --list)
+    host="$(pick_host)"
+    # shellcheck disable=SC2029
+    ssh "${ssh_opts[@]}" "$host" "ls -1t $remote_root" | while read -r s; do
+      printf '%s/%s/\n' "$base_url" "$s"
+    done
+    exit 0
+    ;;
+  --rm)
+    [ $# -eq 2 ] || usage 1
+    check_slug "$2"
+    host="$(pick_host)"
+    # shellcheck disable=SC2029
+    ssh "${ssh_opts[@]}" "$host" "rm -rf -- $remote_root/$2"
+    printf 'removed %s\n' "$2"
+    exit 0
+    ;;
+esac
+
+src="$1"
+[ -e "$src" ] || die "見つかりません: $src"
+slug="${2:-$(make_slug "$src")}"
+check_slug "$slug"
+host="$(pick_host)"
+
+# --chmod=D755,F644 のカンマは rsync の引数の一部 (配列の区切りではない)。
+# shellcheck disable=SC2054
+rsync_opts=(-rlt --delete --chmod=D755,F644 -e "ssh ${ssh_opts[*]}")
+
+if [ -d "$src" ]; then
+  rsync "${rsync_opts[@]}" "${src%/}/" "$host:$remote_root/$slug/"
+  url="$base_url/$slug/"
+elif [[ "$src" == *.html || "$src" == *.htm ]]; then
+  # 単一 HTML は index.html にして、ディレクトリ URL で開けるようにする。
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  cp -- "$src" "$tmp/index.html"
+  rsync "${rsync_opts[@]}" "$tmp/" "$host:$remote_root/$slug/"
+  url="$base_url/$slug/"
+else
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  cp -- "$src" "$tmp/"
+  rsync "${rsync_opts[@]}" "$tmp/" "$host:$remote_root/$slug/"
+  url="$base_url/$slug/$(basename "$src")"
+fi
+
+printf '%s\n' "$url"

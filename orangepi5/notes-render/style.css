@@ -1,0 +1,123 @@
+:root {
+  --bg: #fbfbfa;
+  --fg: #1f2328;
+  --muted: #656d76;
+  --line: #d8dee4;
+  --soft: #f0f2f4;
+  --link: #0a5bd3;
+  --code-bg: #232629;
+  --code-fg: #cfcfc2;
+  --inline-code-bg: #eceef1;
+  --accent: #1a7f37;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171a;
+    --fg: #e6e8eb;
+    --muted: #9198a1;
+    --line: #30363d;
+    --soft: #1d2025;
+    --link: #6cb6ff;
+    --code-bg: #0e1013;
+    --code-fg: #cfcfc2;
+    --inline-code-bg: #262a30;
+    --accent: #3fb950;
+  }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+  font-size: 16px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+main { max-width: 46rem; margin: 0 auto; padding: 8px 16px 64px; }
+
+.bar {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; gap: 12px; align-items: baseline; justify-content: space-between;
+  max-width: 46rem; margin: 0 auto; padding: 10px 16px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.bar .back { font-weight: 600; white-space: nowrap; }
+.bar .meta { color: var(--muted); text-align: right; font-size: 12px; }
+
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+h1, h2, h3, h4 { line-height: 1.35; margin: 1.8em 0 0.6em; }
+h1 { font-size: 1.6rem; margin-top: 1em; }
+h2 { font-size: 1.3rem; padding-bottom: 0.25em; border-bottom: 1px solid var(--line); }
+h3 { font-size: 1.1rem; }
+p, ul, ol, table, pre, blockquote { margin: 0 0 1em; }
+ul, ol { padding-left: 1.4em; }
+li + li { margin-top: 0.2em; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
+img { max-width: 100%; height: auto; }
+
+blockquote {
+  margin-left: 0; padding: 0.2em 1em;
+  color: var(--muted); border-left: 4px solid var(--line);
+}
+
+code {
+  font-family: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 0.88em;
+}
+:not(pre) > code {
+  background: var(--inline-code-bg);
+  padding: 0.1em 0.35em; border-radius: 4px;
+}
+pre, div.sourceCode {
+  background: var(--code-bg); color: var(--code-fg);
+  border-radius: 8px;
+}
+pre { padding: 12px 14px; overflow-x: auto; line-height: 1.5; }
+div.sourceCode { margin: 0 0 1em; overflow-x: auto; }
+div.sourceCode pre { margin: 0; background: transparent; }
+
+/* 表は横にはみ出したらその場でスクロールさせる (スマホ幅でページ全体が横に流れない)。 */
+table {
+  display: block; max-width: 100%; overflow-x: auto;
+  border-collapse: collapse; font-size: 0.92em; line-height: 1.6;
+}
+th, td { border: 1px solid var(--line); padding: 6px 10px; vertical-align: top; }
+th { background: var(--soft); text-align: left; white-space: nowrap; }
+tr:nth-child(even) td { background: var(--soft); }
+
+input[type="checkbox"] { margin-right: 0.4em; }
+
+details.toc {
+  margin: 0 0 1.5em; padding: 8px 14px;
+  background: var(--soft); border: 1px solid var(--line); border-radius: 8px;
+  font-size: 0.92em;
+}
+details.toc summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+details.toc ul { margin: 0.4em 0 0.2em; }
+
+/* 一覧ページ */
+.index h1 { margin-top: 0.6em; }
+.search {
+  width: 100%; margin: 4px 0 20px; padding: 10px 12px;
+  font: inherit; color: var(--fg);
+  background: var(--soft); border: 1px solid var(--line); border-radius: 8px;
+}
+.index h2 { font-size: 1rem; color: var(--muted); border: 0; margin: 1.6em 0 0.4em; }
+.notes { list-style: none; padding: 0; margin: 0; }
+.notes li { margin: 0; border-bottom: 1px solid var(--line); }
+.notes a { display: block; padding: 10px 2px; color: var(--fg); }
+.notes a:hover { background: var(--soft); text-decoration: none; }
+.notes .t { display: block; font-weight: 600; line-height: 1.5; }
+.notes .m { display: block; font-size: 12px; color: var(--muted); }
+.notes .kind {
+  font-size: 11px; padding: 0 6px; margin-left: 6px; border-radius: 4px;
+  border: 1px solid var(--line); color: var(--muted); font-weight: 400;
+}
+.empty { color: var(--muted); }

@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# vulnix-dashboard-scan: vulnix でシステムを検査し、ダッシュボード用の
+# report.json を書き出す。vulnix-dashboard.nix の systemd user timer から
+# 定期実行され、vulnix-dashboard-web (127.0.0.1:10010) が配信する。
+#
+# 2 回スキャンして名前 (name = pname-version) でマージする:
+#   - `vulnix -C /run/current-system`: 実行時クロージャ。実際に使っている
+#     パッケージ。runtime=true の印はこちらに出たかどうかで決める。
+#   - `vulnix --system`: derivation の依存グラフ全体 (ビルド時だけ使う
+#     python2 や go bootstrap も入る)。
+# 2 つの結果は derivation のハッシュが一致しない (-C は出力の deriver、
+# --system はシステムの drv から辿る) ため、drv ではなく name で突き合わせる。
+# また -C にしか出ないもの (dbus, glib, sqlite など) もあるので和集合を取る。
+#
+# vulnix の終了コード: 0 = 該当なし, 1 = whitelist 済みのみ, 2 = 該当あり。
+# どれも正常終了として扱い、それ以外の終了コードか JSON が壊れていれば失敗
+# させる (前回の report.json はそのまま残る)。
+#
+# 「新規」: 前回の report.json に無かった (name, CVE) の組。初回は前回が
+# 無いので何も新規扱いしない (first_run=true)。
+#
+# 環境変数:
+#   VULNIX_DASHBOARD_DIR        出力先 (既定 ~/.local/state/vulnix-dashboard/www)
+#   VULNIX_DASHBOARD_WHITELIST  vulnix の whitelist (TOML)。無ければ使わない
+#   VULNIX_DASHBOARD_TARGET     実行時クロージャの起点 (既定 /run/current-system)
+set -euo pipefail
+
+out_dir="${VULNIX_DASHBOARD_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/vulnix-dashboard/www}"
+whitelist="${VULNIX_DASHBOARD_WHITELIST:-}"
+target="${VULNIX_DASHBOARD_TARGET:-/run/current-system}"
+
+mkdir -p "$out_dir"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+wl_args=()
+if [ -n "$whitelist" ] && [ -f "$whitelist" ]; then
+  wl_args=(--whitelist "$whitelist" --show-whitelisted)
+fi
+
+run_vulnix() {
+  local label=$1
+  shift
+  local rc=0
+  vulnix --json "${wl_args[@]}" "$@" >"$tmp/$label.json" 2>"$tmp/$label.err" || rc=$?
+  case $rc in
+  0 | 1 | 2) ;;
+  *)
+    echo "vulnix ($label) failed with exit code $rc" >&2
+    cat "$tmp/$label.err" >&2
+    exit 1
+    ;;
+  esac
+  if ! jq -e 'type == "array"' "$tmp/$label.json" >/dev/null; then
+    echo "vulnix ($label) produced invalid JSON" >&2
+    cat "$tmp/$label.err" >&2
+    exit 1
+  fi
+}
+
+started=$(date --iso-8601=seconds)
+run_vulnix runtime -C "$target"
+run_vulnix system --system
+
+prev="$out_dir/report.json"
+if [ ! -f "$prev" ] || ! jq -e '.packages' "$prev" >/dev/null 2>&1; then
+  echo 'null' >"$tmp/prev.json"
+else
+  cp "$prev" "$tmp/prev.json"
+fi
+
+jq -n \
+  --slurpfile runtime "$tmp/runtime.json" \
+  --slurpfile system "$tmp/system.json" \
+  --slurpfile prev "$tmp/prev.json" \
+  --arg started "$started" \
+  --arg finished "$(date --iso-8601=seconds)" \
+  --arg target "$(readlink -f "$target")" \
+  --arg version "$(vulnix --version | awk '{print $2}')" \
+  --arg whitelist "${wl_args[1]:-}" \
+  '
+  ($runtime[0]) as $rt
+  | ($system[0]) as $sys
+  | ($prev[0]) as $p
+  | ([$rt[].name] | unique) as $rtnames
+  | (if $p == null then null
+     else [$p.packages[] | .name as $n | .cves[] | "\($n) \(.id)"] | unique
+     end) as $seen
+  | ($rt + $sys | group_by(.name) | map(
+      . as $grp
+      | ($grp[0]) as $pkg
+      | ([$grp[].affected_by[]] | unique) as $ids
+      | ([$grp[].whitelisted[]?] | unique) as $wl
+      | ($grp | map(.cvssv3_basescore // {}) | add) as $scores
+      | ($grp | map(.description // {}) | add) as $descs
+      | {
+          name: $pkg.name,
+          pname: $pkg.pname,
+          version: $pkg.version,
+          derivations: ([$grp[].derivation] | unique),
+          runtime: ($rtnames | index($pkg.name) != null),
+          cves: [ $ids[] as $id | {
+            id: $id,
+            score: ($scores[$id] // null),
+            description: ($descs[$id] // ""),
+            new: ($seen != null and ($seen | index("\($pkg.name) \($id)")) == null)
+          } ] | sort_by(-(.score // 0)),
+          whitelisted: $wl
+        }
+      | .max_score = ([.cves[].score // 0] | max // 0)
+    )) as $pkgs
+  | {
+      generated_at: $finished,
+      started_at: $started,
+      target: $target,
+      vulnix_version: $version,
+      whitelist: (if $whitelist == "" then null else $whitelist end),
+      first_run: ($p == null),
+      previous_generated_at: (if $p == null then null else $p.generated_at end),
+      packages: ($pkgs | sort_by(-.max_score, .name))
+    }
+  ' >"$tmp/report.json"
+
+# 原子的に置き換える (配信中に半端な JSON を読ませない)。
+mv -f "$tmp/report.json" "$out_dir/report.json.new"
+mv -f "$out_dir/report.json.new" "$out_dir/report.json"
+
+jq -r '
+  "vulnix-dashboard: \(.packages | length) packages, "
+  + "\([.packages[].cves[]] | length) findings, "
+  + "\([.packages[] | select(.runtime)] | length) runtime packages, "
+  + "\([.packages[].cves[] | select(.new)] | length) new"
+' "$out_dir/report.json"

@@ -1,0 +1,1044 @@
+#!/usr/bin/env bash
+#
+# bin/scripts/weave-router/check — weave-os router / client wiring verifier.
+#
+# WHAT THIS IS
+#   Read-only verification harness for the weave-os router stack. It asserts,
+#   against the live machine, that:
+#     - the router (systemd user unit `weave-os.service`, docker compose) is
+#       up and its client-facing endpoint http://127.0.0.1:18080 is healthy,
+#     - its upstream is OmniRoute (http://127.0.0.1:20128/v1) and every
+#       upstream model id in ROUTER_MODEL_ID_MAP (weave-os.nix) resolves there,
+#     - the real data plane works: one normal chat completion
+#       (max_tokens >= 8) returns 200 with a catalog id in X-Router-Model and
+#       a decision that is not a probe_hard_pin,
+#     - every wired client (opencode / omo / omnigent / dsh / jcode / vix /
+#       droid / maki) points at the router with WEAVE_ROUTER_KEY and only
+#       uses mapped model ids.
+#
+# READ-ONLY: this script never writes any configuration and never runs
+# ~/.local/share/weave-os/seed.sh, `npx @weave-os/router`, home-manager,
+# docker, or any mutating systemctl command. It only reads files and talks
+# to 127.0.0.1 endpoints.
+#
+# SECRETS: it never prints a secret value. Keys are only tested for presence
+# with grep -q and referred to by name; env files are sourced inside a
+# throwaway subshell and the key travels to curl inside a variable that is
+# never echoed, logged, or included in any output.
+#
+# WEAVE_ROUTER_KEY is seeded by a human: run ~/.local/share/weave-os/seed.sh
+# once, then add the key to secrets/weave-os.env via sops (see
+# docs/weave-router.md). This script cannot and will not seed it.
+
+set -uo pipefail
+
+# ---------------------------------------------------------------- constants
+
+ROUTER_BASE="http://127.0.0.1:18080"
+OMNI_BASE="http://127.0.0.1:20128"
+ENV_FILE="/run/user/$(id -u)/weave-os.env"
+OMNI_ENV="/run/user/$(id -u)/omniroute.env"
+WEAVE_KEY_FAIL_REASON="WEAVE_ROUTER_KEY not set (run ~/.local/share/weave-os/seed.sh once, then sops set)"
+
+PASS=0
+FAIL=0
+SKIP=0
+
+TMPD="$(mktemp -d "${TMPDIR:-/tmp}/weave-check.XXXXXX")"
+BODY="$TMPD/route-body"
+trap 'rm -rf "$TMPD"' EXIT
+
+# Repo root: git first, fall back to this script's ../../..
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null)"
+if [[ -z "$ROOT" ]]; then
+  ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
+fi
+
+PY3="$(command -v python3 2>/dev/null || true)"
+NODE="$(command -v node 2>/dev/null || true)"
+
+# ------------------------------------------------------------- output helpers
+
+ok()   { PASS=$((PASS + 1)); printf 'ok - %s\n'   "$1"; }
+fail() { FAIL=$((FAIL + 1)); printf 'FAIL - %s: %s\n' "$1" "$2"; }
+skip() { SKIP=$((SKIP + 1)); printf 'skip - %s: %s\n' "$1" "$2"; }
+warn_line() { printf 'warn - %s: %s\n' "$1" "$2"; }
+
+usage() {
+  cat <<'USAGE'
+Usage: check [flags]
+
+Verify the weave-os router and every client wired to it. Read-only: never
+prints secret values, never mutates anything.
+
+Flags:
+  --router        Router liveness against http://127.0.0.1:18080:
+                    - /health and /readyz responses contain "ok"
+                    - `systemctl --user is-active weave-os.service` == active
+                    - /run/user/<uid>/weave-os.env exists
+                      (warn, not fail, if its mode is not 400/600)
+                    - OPENROUTER_BASE_URL=http://127.0.0.1:20128/v1
+                      (upstream is OmniRoute)
+                    - WEAVE_ROUTER_KEY=rk_ present
+  --map-values    Parse ROUTER_MODEL_ID_MAP from weave-os.nix (assert keys
+                  unique, values non-empty) and assert every mapped upstream
+                  id answers a 1-token chat/completions call on OmniRoute (200).
+  --routes        Issue ONE real chat completion against
+                  http://127.0.0.1:18080/v1/chat/completions with the first
+                  ROUTER_MODEL_ID_MAP key and max_tokens=8
+                  (max_tokens >= 8 is REQUIRED: lower values are classified
+                  as probe turns and hard-pinned to an unfunded model, which
+                  is not representative of normal routing). Asserts HTTP 200,
+                  a non-empty X-Router-Model that is a ROUTER_MODEL_ID_MAP
+                  catalog id, and an X-Router-Decision that does NOT start
+                  with probe_hard_pin. X-Router-Decision and
+                  X-Router-Provider are printed informationally. The router
+                  ignores the requested model and routes by its cluster
+                  scorer, so only the response headers are validated, not
+                  the echoed model. Skips when WEAVE_ROUTER_KEY is absent.
+  --client NAME   Assert one client is wired to the router. NAME is one of:
+                    opencode omo omnigent dsh jcode vix droid maki
+                  Missing client file => skip. Each check prints how many
+                  entries it examined and also asserts the client's default
+                  model is not static-thrifty and does not start with auto/.
+  --all           Run --router, --map-values, --routes and every --client.
+  -h, --help      This help.
+
+WEAVE_ROUTER_KEY is seeded by a human (see docs/weave-router.md).
+USAGE
+}
+
+# ------------------------------------------------------- ROUTER_MODEL_ID_MAP
+
+# parse_map: read ROUTER_MODEL_ID_MAP from $ROOT/weave-os.nix and fill:
+#   MAP_RAW       raw "k=v,k=v,..." string (empty on failure)
+#   MAP_KEYS[]    catalog keys (left side)
+#   MAP_VALUES[]  upstream ids (right side)
+#   MAP_MALFORMED[] pairs with no "=" or an empty side
+#   MAP_DUP[]     duplicated keys
+# Returns non-zero when the variable cannot be found at all.
+parse_map() {
+  MAP_RAW=""
+  MAP_KEYS=()
+  MAP_VALUES=()
+  MAP_MALFORMED=()
+  MAP_DUP=()
+  if [[ ! -r "$ROOT/weave-os.nix" ]]; then
+    return 1
+  fi
+  MAP_RAW="$(sed -n 's/^[[:space:]]*ROUTER_MODEL_ID_MAP:[[:space:]]*"\(.*\)"/\1/p' "$ROOT/weave-os.nix" | head -n 1)"
+  [[ -n "$MAP_RAW" ]] || return 1
+  local -A seen=()
+  local IFS=','
+  local -a pairs=()
+  read -ra pairs <<< "$MAP_RAW"
+  local p k v
+  for p in "${pairs[@]}"; do
+    k="${p%%=*}"
+    v="${p#*=}"
+    if [[ -z "$k" || -z "$v" || "$k" == "$v" ]]; then
+      MAP_MALFORMED+=("$p")
+      continue
+    fi
+    if [[ -n "${seen[$k]+x}" ]]; then
+      MAP_DUP+=("$k")
+      continue
+    fi
+    seen[$k]=1
+    MAP_KEYS+=("$k")
+    MAP_VALUES+=("$v")
+  done
+  return 0
+}
+
+in_map() {  # $1 = candidate key
+  local k
+  for k in "${MAP_KEYS[@]}"; do
+    [[ "$k" == "$1" ]] && return 0
+  done
+  return 1
+}
+
+# Default-model guard: flags a bare or prefixed static-thrifty / auto/ id.
+is_guard_violation() {  # $1 = model string (empty string is NOT a violation)
+  local m="$1"
+  [[ -z "$m" ]] && return 1
+  [[ "$m" == "static-thrifty" || "$m" == *"/static-thrifty" ]] && return 0
+  [[ "$m" == "auto/"* || "$m" == *"/auto/"* ]] && return 0
+  return 1
+}
+
+# ------------------------------------------------------------ JSONC engine
+# python3 first (contract), node fallback (this machine has no python3).
+# The engine strips // and /* */ comments (string-aware, so "http://..."
+# survives) and then parses, so JSONC and plain JSON both work.
+# Output: TSV lines whose first field is a tag (mode-dependent).
+
+cat > "$TMPD/json_engine.py" <<'PYEOF'
+import json, sys
+
+mode, path = sys.argv[1], sys.argv[2]
+
+def strip_jsonc(s):
+    out = []
+    i, n = 0, len(s)
+    instr = False
+    esc = False
+    while i < n:
+        c = s[i]
+        if instr:
+            out.append(c)
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                instr = False
+            i += 1
+            continue
+        if c == '"':
+            instr = True
+            out.append(c)
+            i += 1
+            continue
+        if c == "/" and i + 1 < n and s[i + 1] == "/":
+            j = s.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c == "/" and i + 1 < n and s[i + 1] == "*":
+            j = s.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+with open(path, "r", encoding="utf-8") as f:
+    raw = f.read()
+data = json.loads(strip_jsonc(raw))
+
+if mode == "opencode":
+    model = data.get("model") if isinstance(data.get("model"), str) else ""
+    print("model\t" + model)
+    prov = data.get("provider") if isinstance(data.get("provider"), dict) else {}
+    weave = prov.get("weave") if isinstance(prov.get("weave"), dict) else None
+    print("weavepresent\t" + ("true" if weave else "false"))
+    if weave:
+        opts = weave.get("options") if isinstance(weave.get("options"), dict) else {}
+        bu = opts.get("baseURL") if isinstance(opts.get("baseURL"), str) else ""
+        print("baseURL\t" + bu)
+        models = weave.get("models") if isinstance(weave.get("models"), dict) else {}
+        for k in models.keys():
+            print("mkey\t" + k)
+elif mode == "omo":
+    # omo.jsonc keeps agents under per-harness sections ("[opencode]", ...)
+    # or directly under a top-level "agents" key. Walk each agents subtree
+    # and collect every "model" string value (nested feature objects like
+    # ultrawork included); fallback_models entries are labelled fallback.
+    refs = []
+
+    def walk(node, path, in_fb):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                p = path + "." + str(k)
+                if k == "model" and isinstance(v, str) and v:
+                    refs.append(("fallback" if in_fb else "primary", p.lstrip("."), v))
+                elif k == "fallback_models" and isinstance(v, list):
+                    for i, e in enumerate(v):
+                        walk(e, p + "[" + str(i) + "]", True)
+                else:
+                    walk(v, p, in_fb)
+        elif isinstance(node, list):
+            for i, e in enumerate(node):
+                walk(e, path + "[" + str(i) + "]", in_fb)
+
+    def harvest(container):
+        if isinstance(container, dict):
+            agents = container.get("agents")
+            if isinstance(agents, dict):
+                walk(agents, "agents", False)
+
+    if isinstance(data, dict):
+        harvest(data)
+        for v in data.values():
+            harvest(v)
+    for kind, p, m in refs:
+        print(kind + "\t" + p + "\t" + m)
+elif mode == "vix":
+    provs = data.get("providers") if isinstance(data.get("providers"), list) else []
+    print("nproviders\t" + str(len(provs)))
+    weave = None
+    for p in provs:
+        if isinstance(p, dict) and p.get("id") == "weave":
+            weave = p
+            break
+    print("weavepresent\t" + ("true" if weave else "false"))
+    if weave:
+        inf = weave.get("inference") if isinstance(weave.get("inference"), dict) else {}
+        bu = inf.get("base_url") if isinstance(inf.get("base_url"), str) else ""
+        if not bu and isinstance(weave.get("baseUrl"), str):
+            bu = weave.get("baseUrl")
+        print("weavebase\t" + bu)
+elif mode == "droid":
+    cm = data.get("customModels") if isinstance(data.get("customModels"), list) else []
+    match = 0
+    for e in cm:
+        if (isinstance(e, dict)
+                and e.get("baseUrl") == "http://127.0.0.1:18080/v1"
+                and "weave-api-key" in (e.get("apiKeyHelper") or "")):
+            match += 1
+    print("total\t" + str(len(cm)))
+    print("match\t" + str(match))
+else:
+    sys.exit(2)
+PYEOF
+
+cat > "$TMPD/json_engine.js" <<'JSEOF'
+const fs = require("fs");
+const [mode, path] = process.argv.slice(2);
+
+function stripJsonc(s) {
+  let out = "";
+  let i = 0;
+  const n = s.length;
+  let instr = false, esc = false;
+  while (i < n) {
+    const c = s[i];
+    if (instr) {
+      out += c;
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') instr = false;
+      i++;
+      continue;
+    }
+    if (c === '"') { instr = true; out += c; i++; continue; }
+    if (c === "/" && i + 1 < n && s[i + 1] === "/") {
+      const j = s.indexOf("\n", i);
+      i = j < 0 ? n : j;
+      continue;
+    }
+    if (c === "/" && i + 1 < n && s[i + 1] === "*") {
+      const j = s.indexOf("*/", i + 2);
+      i = j < 0 ? n : j + 2;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+const raw = fs.readFileSync(path, "utf8");
+const data = JSON.parse(stripJsonc(raw));
+
+if (mode === "opencode") {
+  const model = typeof data.model === "string" ? data.model : "";
+  console.log("model\t" + model);
+  const prov = data.provider && typeof data.provider === "object" ? data.provider : {};
+  const weave = prov.weave && typeof prov.weave === "object" ? prov.weave : null;
+  console.log("weavepresent\t" + (weave ? "true" : "false"));
+  if (weave) {
+    const opts = weave.options && typeof weave.options === "object" ? weave.options : {};
+    console.log("baseURL\t" + (typeof opts.baseURL === "string" ? opts.baseURL : ""));
+    const models = weave.models && typeof weave.models === "object" ? weave.models : {};
+    for (const k of Object.keys(models)) console.log("mkey\t" + k);
+  }
+} else if (mode === "omo") {
+  // omo.jsonc keeps agents under per-harness sections ("[opencode]", ...)
+  // or directly under a top-level "agents" key. Walk each agents subtree
+  // and collect every "model" string value (nested feature objects like
+  // ultrawork included); fallback_models entries are labelled fallback.
+  const refs = [];
+  function walk(node, path, inFb) {
+    if (node && typeof node === "object" && !Array.isArray(node)) {
+      for (const [k, v] of Object.entries(node)) {
+        const p = path + "." + k;
+        if (k === "model" && typeof v === "string" && v) {
+          refs.push((inFb ? "fallback" : "primary") + "\t" + p.replace(/^\./, "") + "\t" + v);
+        } else if (k === "fallback_models" && Array.isArray(v)) {
+          v.forEach((e, i) => walk(e, p + "[" + i + "]", true));
+        } else {
+          walk(v, p, inFb);
+        }
+      }
+    } else if (Array.isArray(node)) {
+      node.forEach((e, i) => walk(e, path + "[" + i + "]", inFb));
+    }
+  }
+  function harvest(container) {
+    if (container && typeof container === "object") {
+      const agents = container.agents;
+      if (agents && typeof agents === "object") walk(agents, "agents", false);
+    }
+  }
+  if (data && typeof data === "object") {
+    harvest(data);
+    for (const v of Object.values(data)) harvest(v);
+  }
+  for (const l of refs) console.log(l);
+} else if (mode === "vix") {
+  const provs = Array.isArray(data.providers) ? data.providers : [];
+  console.log("nproviders\t" + String(provs.length));
+  let weave = null;
+  for (const p of provs) {
+    if (p && typeof p === "object" && p.id === "weave") { weave = p; break; }
+  }
+  console.log("weavepresent\t" + (weave ? "true" : "false"));
+  if (weave) {
+    const inf = weave.inference && typeof weave.inference === "object" ? weave.inference : {};
+    let bu = typeof inf.base_url === "string" ? inf.base_url : "";
+    if (!bu && typeof weave.baseUrl === "string") bu = weave.baseUrl;
+    console.log("weavebase\t" + bu);
+  }
+} else if (mode === "droid") {
+  const cm = Array.isArray(data.customModels) ? data.customModels : [];
+  let match = 0;
+  for (const e of cm) {
+    if (e && typeof e === "object"
+        && e.baseUrl === "http://127.0.0.1:18080/v1"
+        && (e.apiKeyHelper || "").includes("weave-api-key")) {
+      match++;
+    }
+  }
+  console.log("total\t" + String(cm.length));
+  console.log("match\t" + String(match));
+} else {
+  process.exit(2);
+}
+JSEOF
+
+run_json() {  # $1 = mode, $2 = file ; TSV on stdout ; parse error => rc != 0
+  local mode="$1" file="$2"
+  if [[ -n "$PY3" ]]; then
+    "$PY3" "$TMPD/json_engine.py" "$mode" "$file"
+  elif [[ -n "$NODE" ]]; then
+    "$NODE" "$TMPD/json_engine.js" "$mode" "$file"
+  else
+    printf 'no JSON parser available (need python3 or node)\n' >&2
+    return 3
+  fi
+}
+
+# --------------------------------------------------------------- --router
+
+check_router() {
+  local body
+  if body="$(curl --noproxy '*' -fsS -m 5 "$ROUTER_BASE/health" 2>/dev/null)" && [[ "$body" == *'"ok"'* ]]; then
+    ok "router /health"
+  else
+    fail "router /health" "$ROUTER_BASE/health did not return a body containing \"ok\""
+  fi
+  if body="$(curl --noproxy '*' -fsS -m 5 "$ROUTER_BASE/readyz" 2>/dev/null)" && [[ "$body" == *'"ok"'* ]]; then
+    ok "router /readyz"
+  else
+    fail "router /readyz" "$ROUTER_BASE/readyz did not return a body containing \"ok\""
+  fi
+
+  local st
+  st="$(systemctl --user is-active weave-os.service 2>/dev/null)"
+  if [[ "$st" == "active" ]]; then
+    ok "router weave-os.service is active"
+  else
+    fail "router weave-os.service" "systemctl --user is-active = ${st:-<no output>} (expected active)"
+  fi
+
+  if [[ ! -r "$ENV_FILE" ]]; then
+    fail "router weave-os.env present" "not readable at $ENV_FILE"
+    return
+  fi
+  ok "router weave-os.env present ($ENV_FILE)"
+
+  local mode_bits
+  mode_bits="$(stat -L -c '%a' "$ENV_FILE" 2>/dev/null)"
+  if [[ "$mode_bits" == "400" || "$mode_bits" == "600" ]]; then
+    :
+  else
+    warn_line "router weave-os.env mode" "mode is ${mode_bits:-unknown} (expected 400 or 600)"
+  fi
+
+  # 上流は OmniRoute。コンテナからは共有 docker network の名前 (omniroute) で
+  # 届く必要があるため、host loopback と container network の両方を許容する。
+  if grep -qE '^OPENROUTER_BASE_URL=http://(127\.0\.0\.1|omniroute):20128/v1' "$ENV_FILE"; then
+    ok "router upstream OPENROUTER_BASE_URL points at OmniRoute ($(sed -n 's/^OPENROUTER_BASE_URL=//p' "$ENV_FILE"))"
+  else
+    fail "router upstream OPENROUTER_BASE_URL" "expected ^OPENROUTER_BASE_URL=http://{127.0.0.1|omniroute}:20128/v1 in $ENV_FILE"
+  fi
+
+  if grep -q '^WEAVE_ROUTER_KEY=rk_' "$ENV_FILE"; then
+    ok "router WEAVE_ROUTER_KEY present"
+  else
+    fail "router WEAVE_ROUTER_KEY" "$WEAVE_KEY_FAIL_REASON"
+  fi
+}
+
+# ------------------------------------------------------------ --map-values
+
+check_map_values() {
+  if ! parse_map; then
+    fail "map pairs" "ROUTER_MODEL_ID_MAP not found in $ROOT/weave-os.nix"
+    return
+  fi
+
+  local n="${#MAP_KEYS[@]}"
+  if (( ${#MAP_MALFORMED[@]} > 0 || ${#MAP_DUP[@]} > 0 )); then
+    fail "map pairs" "malformed pairs: ${MAP_MALFORMED[*]:-none}; duplicate keys: ${MAP_DUP[*]:-none}"
+  else
+    ok "map pairs: $n pairs (keys unique, values non-empty)"
+  fi
+
+  if [[ ! -r "$OMNI_ENV" ]]; then
+    fail "map values resolve on omniroute" "omniroute.env not readable at $OMNI_ENV"
+    return
+  fi
+
+  local results
+  results="$(
+    {
+      set -a
+      # shellcheck disable=SC1090
+      . "$OMNI_ENV"
+      set +a
+      if [[ -z "${OMNIROUTE_API_KEY:-}" ]]; then
+        printf 'ERR\tOMNIROUTE_API_KEY is not set in %s\n' "$OMNI_ENV"
+        exit 0
+      fi
+      # 上流 ID は OmniRoute の「生のモデル名」(unprefixed) でもよい。
+      # その場合 GET /v1/models/<id> は 404 になるため、実際に
+      # chat/completions を 1 トークンだけ叩いて到達性を確かめる。
+      for v in "${MAP_VALUES[@]}"; do
+        code="$(curl --noproxy '*' -s -o /dev/null -m 20 -w '%{http_code}' \
+          -H "Authorization: Bearer ${OMNIROUTE_API_KEY}" \
+          -H 'content-type: application/json' \
+          -X POST "$OMNI_BASE/v1/chat/completions" \
+          -d "{\"model\":\"$v\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"x\"}]}")"
+        printf 'VAL\t%s\t%s\n' "$v" "${code:-000}"
+      done
+    } 2>/dev/null
+  )"
+
+  local tag v code
+  while IFS=$'\t' read -r tag v code; do
+    if [[ "$tag" == "ERR" ]]; then
+      fail "map values resolve on omniroute" "$v"
+      return
+    fi
+    [[ -z "$tag" ]] && continue
+    if [[ "$code" == "200" ]]; then
+      ok "map value is callable on omniroute: $v"
+    elif [[ "$code" == "402" ]]; then
+      skip "map value is callable on omniroute: $v" "HTTP 402 (upstream credits exhausted)"
+    else
+      fail "map value is callable on omniroute: $v" "HTTP ${code:-000} (expected 200)"
+    fi
+  done <<< "$results"
+}
+
+# ---------------------------------------------------------------- --routes
+
+check_routes() {
+  if ! parse_map; then
+    fail "routes" "ROUTER_MODEL_ID_MAP not found in $ROOT/weave-os.nix"
+    return
+  fi
+  if ! grep -q '^WEAVE_ROUTER_KEY=rk_' "$ENV_FILE" 2>/dev/null; then
+    skip "routes (one real chat completion + router header validation)" "$WEAVE_KEY_FAIL_REASON"
+    return
+  fi
+
+  # The key is held in a local variable only; it is never printed.
+  local key
+  key="$(sed -n 's/^WEAVE_ROUTER_KEY=//p' "$ENV_FILE" | head -n 1)"
+  key="${key%\"}"
+  key="${key#\"}"
+
+  # ONE real chat completion on the data plane. The router ignores the
+  # requested model on normal turns and routes by its cluster scorer, so the
+  # assertions live in the response headers, not in the echoed model.
+  # max_tokens=8 (>= 8 is required): lower values classify the request as a
+  # probe turn that is hard-pinned to an unfunded model -> 402.
+  local model="${MAP_KEYS[0]}"
+  local hdrs="$TMPD/route-headers"
+  local code
+  code="$(curl --noproxy '*' -s -m 60 -o "$BODY" -D "$hdrs" -w '%{http_code}' \
+    -X POST \
+    -H "Authorization: Bearer $key" \
+    -H 'content-type: application/json' \
+    -d "{\"model\":\"$model\",\"max_tokens\":8,\"messages\":[{\"role\":\"user\",\"content\":\"weave-router check $(date +%s) $$\"}]}" \
+    "$ROUTER_BASE/v1/chat/completions")"
+  code="${code:-000}"
+
+  if [[ "$code" == "200" ]]; then
+    ok "routes chat completion (model=$model, max_tokens=8) returned HTTP 200"
+  else
+    local snippet reason
+    snippet="$(head -c 120 "$BODY" 2>/dev/null | tr '\n' ' ')"
+    if [[ "$code" == "402" ]]; then
+      reason="402 = upstream credits exhausted; body: ${snippet:-<empty>}"
+    else
+      reason="HTTP ${code} (expected 200); body: ${snippet:-<empty>}"
+    fi
+    fail "routes chat completion (model=$model, max_tokens=8)" "$reason"
+    return
+  fi
+
+  local rmodel rdecision rprovider
+  rmodel="$(tr -d '\r' < "$hdrs" | sed -n 's/^X-Router-Model:[[:space:]]*//pI' | head -n 1)"
+  rdecision="$(tr -d '\r' < "$hdrs" | sed -n 's/^X-Router-Decision:[[:space:]]*//pI' | head -n 1)"
+  rprovider="$(tr -d '\r' < "$hdrs" | sed -n 's/^X-Router-Provider:[[:space:]]*//pI' | head -n 1)"
+
+  if [[ -z "$rmodel" ]]; then
+    fail "routes X-Router-Model is a catalog id" "header missing or empty"
+  elif ! in_map "$rmodel"; then
+    fail "routes X-Router-Model is a catalog id" "got $rmodel, expected one of: ${MAP_KEYS[*]}"
+  else
+    ok "routes X-Router-Model is a catalog id: $rmodel"
+  fi
+
+  printf 'info - routes X-Router-Decision: %s\n' "${rdecision:-<missing>}"
+  printf 'info - routes X-Router-Provider: %s\n' "${rprovider:-<missing>}"
+
+  if [[ "$rdecision" == probe_hard_pin* ]]; then
+    fail "routes X-Router-Decision is not probe_hard_pin" "decision = $rdecision (probe turn detected; normal turns use max_tokens >= 8)"
+  else
+    ok "routes X-Router-Decision is not probe_hard_pin"
+  fi
+}
+
+# ----------------------------------------------------------- client checks
+
+check_client_opencode() {
+  local f="$HOME/.config/opencode/opencode.json"
+  if [[ ! -f "$f" ]]; then
+    skip "client opencode" "$f not found"
+    return
+  fi
+  if ! parse_map; then
+    fail "client opencode" "ROUTER_MODEL_ID_MAP not found in $ROOT/weave-os.nix"
+    return
+  fi
+
+  local out rc
+  if ! out="$(run_json opencode "$f" 2>"$BODY")"; then
+    rc="$(head -n 1 "$BODY" | cut -c1-120)"
+    fail "client opencode" "JSON parse failed: ${rc:-unknown error}"
+    return
+  fi
+
+  local model="" weavepresent="false" baseurl=""
+  local -a mkeys=()
+  local tag val
+  while IFS=$'\t' read -r tag val; do
+    case "$tag" in
+      model) model="$val" ;;
+      weavepresent) weavepresent="$val" ;;
+      baseURL) baseurl="$val" ;;
+      mkey) mkeys+=("$val") ;;
+    esac
+  done <<< "$out"
+
+  if [[ "$weavepresent" == "true" ]]; then
+    if [[ "$baseurl" == "http://127.0.0.1:18080/v1" ]]; then
+      ok "client opencode provider.weave.options.baseURL (1 entry examined)"
+    else
+      fail "client opencode provider.weave.options.baseURL" "got ${baseurl:-<empty>}, expected http://127.0.0.1:18080/v1"
+    fi
+  else
+    fail "client opencode provider.weave.options.baseURL" "provider.weave is missing in $f"
+  fi
+
+  if [[ "$model" == weave/* ]]; then
+    ok "client opencode default model uses weave/ prefix (model=${model})"
+  else
+    fail "client opencode default model uses weave/ prefix" "model is ${model:-<empty>}, expected weave/<mapped-key>"
+  fi
+  if is_guard_violation "$model"; then
+    fail "client opencode default model guard" "model ${model} is static-thrifty or auto/*"
+  else
+    ok "client opencode default model guard (1 entry examined)"
+  fi
+
+  local k bad=0
+  local -a badkeys=()
+  for k in "${mkeys[@]}"; do
+    if ! in_map "$k"; then
+      badkeys+=("$k")
+      bad=$((bad + 1))
+    fi
+  done
+  if (( ${#mkeys[@]} == 0 )) && [[ "$weavepresent" != "true" ]]; then
+    fail "client opencode weave model keys" "provider.weave missing, so no model keys could be checked (0 examined)"
+  elif (( bad == 0 )); then
+    ok "client opencode weave model keys are ROUTER_MODEL_ID_MAP keys (${#mkeys[@]} examined)"
+  else
+    fail "client opencode weave model keys are ROUTER_MODEL_ID_MAP keys (${#mkeys[@]} examined)" "unmapped keys: ${badkeys[*]}"
+  fi
+}
+
+check_client_omo() {
+  local f="$HOME/.omo/omo.jsonc"
+  if [[ ! -f "$f" ]]; then
+    f="$ROOT/config/omo/omo.jsonc"
+  fi
+  if [[ ! -f "$f" ]]; then
+    skip "client omo" "$HOME/.omo/omo.jsonc (or $ROOT/config/omo/omo.jsonc) not found"
+    return
+  fi
+  if ! parse_map; then
+    fail "client omo" "ROUTER_MODEL_ID_MAP not found in $ROOT/weave-os.nix"
+    return
+  fi
+
+  local out
+  if ! out="$(run_json omo "$f" 2>"$BODY")"; then
+    local errline
+    errline="$(head -n 1 "$BODY" | cut -c1-120)"
+    fail "client omo" "JSONC parse failed: ${errline:-unknown error}"
+    return
+  fi
+
+  local n=0 kind agent model
+  local -a viol=()
+  while IFS=$'\t' read -r kind agent model; do
+    [[ -z "$kind" ]] && continue
+    n=$((n + 1))
+    [[ "$model" == omniroute/* ]] && continue   # explicitly exempted
+    if [[ "$model" != weave/* ]]; then
+      viol+=("$kind $agent: $model (neither omniroute/ nor weave/)")
+      continue
+    fi
+    if ! in_map "${model#weave/}"; then
+      viol+=("$kind $agent: $model (weave/ suffix is not a ROUTER_MODEL_ID_MAP key)")
+    fi
+  done <<< "$out"
+
+  if (( ${#viol[@]} == 0 )); then
+    ok "client omo model refs are omniroute/* or weave/<mapped-key> ($n examined)"
+  else
+    fail "client omo model refs are omniroute/* or weave/<mapped-key> ($n examined)" "${#viol[@]} violations: ${viol[*]}"
+  fi
+}
+
+check_client_omnigent() {
+  local f="$ROOT/omnigent.nix"
+  if [[ ! -f "$f" ]]; then
+    skip "client omnigent" "$f not found"
+    return
+  fi
+
+  if grep -qF 'http://127.0.0.1:18080/v1' "$f"; then
+    ok "client omnigent base URL is the router (1 marker examined)"
+  else
+    fail "client omnigent base URL is the router" "http://127.0.0.1:18080/v1 not found in $f"
+  fi
+
+  if grep -qF 'WEAVE_ROUTER_KEY' "$f"; then
+    ok "client omnigent references WEAVE_ROUTER_KEY (1 marker examined)"
+  else
+    fail "client omnigent references WEAVE_ROUTER_KEY" "WEAVE_ROUTER_KEY not found in $f"
+  fi
+
+  if grep -vE '^[[:space:]]*#' "$f" | grep -qF ':20128'; then
+    fail "client omnigent no :20128 default base" "$f still references :20128 outside comments (default model base must be the router)"
+  else
+    ok "client omnigent has no :20128 default model base (1 marker examined)"
+  fi
+
+  local dm
+  dm="$(sed -n 's/^[[:space:]]*defaultModel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$f" | head -n 1)"
+  if [[ -z "$dm" ]]; then
+    fail "client omnigent default model guard" "defaultModel not found in $f"
+  elif is_guard_violation "$dm"; then
+    fail "client omnigent default model guard" "defaultModel = $dm is static-thrifty or auto/*"
+  else
+    ok "client omnigent default model guard (1 entry examined)"
+  fi
+}
+
+check_client_dsh() {
+  local -a profs=()
+  local g
+  shopt -s nullglob
+  for g in "$HOME"/.dsh/profiles/*/cordis.patch.yml; do
+    profs+=("$g")
+  done
+  shopt -u nullglob
+  if (( ${#profs[@]} == 0 )); then
+    skip "client dsh" "$HOME/.dsh/profiles/*/cordis.patch.yml not found"
+    return
+  fi
+
+  local f pname model
+  for f in "${profs[@]}"; do
+    pname="$(basename -- "$(dirname -- "$f")")"
+    if grep -qE 'baseURL:[[:space:]]*http://127\.0\.0\.1:18080/v1' "$f"; then
+      ok "client dsh $pname baseURL is the router"
+    else
+      fail "client dsh $pname baseURL is the router" "no 'baseURL: http://127.0.0.1:18080/v1' line in $f"
+    fi
+    if grep -qE 'apiKeyEnv:[[:space:]]*WEAVE_ROUTER_KEY([[:space:]]|$)' "$f"; then
+      ok "client dsh $pname apiKeyEnv is WEAVE_ROUTER_KEY"
+    else
+      fail "client dsh $pname apiKeyEnv is WEAVE_ROUTER_KEY" "no 'apiKeyEnv: WEAVE_ROUTER_KEY' line in $f"
+    fi
+    model="$(grep -E '^[[:space:]]*model:[[:space:]]*' "$f" | head -n 1 | sed 's/^[[:space:]]*model:[[:space:]]*//')"
+    model="${model%\"}"
+    model="${model#\"}"
+    if is_guard_violation "$model"; then
+      fail "client dsh $pname default model guard" "model: $model is static-thrifty or auto/*"
+    else
+      ok "client dsh $pname default model guard"
+    fi
+  done
+  ok "client dsh examined ${#profs[@]} profile(s)"
+}
+
+check_client_jcode() {
+  local f="$HOME/.jcode/config.toml"
+  if [[ ! -f "$f" ]]; then
+    skip "client jcode" "$f not found"
+    return
+  fi
+  if ! parse_map; then
+    fail "client jcode" "ROUTER_MODEL_ID_MAP not found in $ROOT/weave-os.nix"
+    return
+  fi
+
+  local nsections
+  nsections="$(grep -cE '^[[:space:]]*\[providers\.' "$f" || true)"
+
+  # [provider] table (exact match, not [providers...])
+  local prov_sec wsec dp dm wbase
+  prov_sec="$(awk -v want='[provider]' '
+    /^[[:space:]]*\[/ { h=$0; gsub(/^[[:space:]]+|[[:space:]]+$/, "", h); insec=(h==want); next }
+    insec { print }
+  ' "$f")"
+  dp="$(sed -n 's/^[[:space:]]*default_provider[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' <<< "$prov_sec" | head -n 1)"
+  dm="$(sed -n 's/^[[:space:]]*default_model[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' <<< "$prov_sec" | head -n 1)"
+
+  wsec="$(awk -v want='[providers.weave]' '
+    /^[[:space:]]*\[/ { h=$0; gsub(/^[[:space:]]+|[[:space:]]+$/, "", h); insec=(h==want); next }
+    insec { print }
+  ' "$f")"
+  wbase="$(sed -n 's/^[[:space:]]*base_url[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' <<< "$wsec" | head -n 1)"
+
+  # Note: an existing ">>> omniroute-combos" marker block is fine and is
+  # deliberately not scanned here.
+  if [[ "$dp" == "weave" ]] || { [[ -n "$wbase" ]] && [[ "$wbase" == *18080* ]]; }; then
+    ok "client jcode default provider points at weave (1 default_provider + $nsections provider sections examined)"
+  else
+    fail "client jcode default provider points at weave" "default_provider = ${dp:-<unset>} and no [providers.weave] block with base_url containing 18080"
+  fi
+
+  if [[ -z "$dm" ]]; then
+    fail "client jcode default_model is a mapped key" "default_model not found in [provider]"
+  elif ! in_map "$dm"; then
+    fail "client jcode default_model is a mapped key" "default_model = $dm is not a ROUTER_MODEL_ID_MAP key"
+  elif is_guard_violation "$dm"; then
+    fail "client jcode default_model is a mapped key" "default_model = $dm is static-thrifty or auto/*"
+  else
+    ok "client jcode default_model is a mapped key (1 entry examined)"
+  fi
+}
+
+check_client_vix() {
+  local f="$HOME/.vix/providers.json"
+  if [[ ! -f "$f" ]]; then
+    skip "client vix" "$f not found"
+    return
+  fi
+
+  local out
+  if ! out="$(run_json vix "$f" 2>"$BODY")"; then
+    local errline
+    errline="$(head -n 1 "$BODY" | cut -c1-120)"
+    fail "client vix" "JSON parse failed: ${errline:-unknown error}"
+    return
+  fi
+
+  local nproviders="0" weavepresent="false" weavebase=""
+  local tag val
+  while IFS=$'\t' read -r tag val; do
+    case "$tag" in
+      nproviders) nproviders="$val" ;;
+      weavepresent) weavepresent="$val" ;;
+      weavebase) weavebase="$val" ;;
+    esac
+  done <<< "$out"
+
+  if [[ "$weavepresent" != "true" ]]; then
+    fail "client vix weave provider baseUrl ($nproviders providers examined)" "no provider with id \"weave\" in $f"
+    return
+  fi
+  if [[ "$weavebase" == "http://127.0.0.1:18080/v1" ]]; then
+    ok "client vix weave provider baseUrl ($nproviders providers examined)"
+  else
+    fail "client vix weave provider baseUrl ($nproviders providers examined)" "got ${weavebase:-<empty>}, expected http://127.0.0.1:18080/v1"
+  fi
+}
+
+check_client_droid() {
+  local f="$HOME/.factory/settings.json"
+  if [[ ! -f "$f" ]]; then
+    skip "client droid" "$f not found"
+    return
+  fi
+
+  local out
+  if ! out="$(run_json droid "$f" 2>"$BODY")"; then
+    local errline
+    errline="$(head -n 1 "$BODY" | cut -c1-120)"
+    fail "client droid" "JSON parse failed: ${errline:-unknown error}"
+    return
+  fi
+
+  local total="0" match="0" tag val
+  while IFS=$'\t' read -r tag val; do
+    case "$tag" in
+      total) total="$val" ;;
+      match) match="$val" ;;
+    esac
+  done <<< "$out"
+
+  if (( match >= 1 )); then
+    ok "client droid weave customModels entries ($match of $total examined)"
+  else
+    fail "client droid weave customModels entries ($total examined)" "no customModels entry with baseUrl http://127.0.0.1:18080/v1 and apiKeyHelper containing weave-api-key"
+  fi
+}
+
+check_client_maki() {
+  local f="$ROOT/config/maki/providers.toml"
+  if [[ ! -f "$f" ]]; then
+    skip "client maki" "$f not found"
+    return
+  fi
+
+  local wsec mbase menv
+  wsec="$(awk -v want='[weave]' '
+    /^[[:space:]]*\[/ { h=$0; gsub(/^[[:space:]]+|[[:space:]]+$/, "", h); insec=(h==want); next }
+    insec { print }
+  ' "$f")"
+
+  if [[ -z "$wsec" ]]; then
+    fail "client maki [weave] section" "no [weave] section in $f"
+    return
+  fi
+
+  mbase="$(sed -n 's/^[[:space:]]*base_url[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' <<< "$wsec" | head -n 1)"
+  menv="$(sed -n 's/^[[:space:]]*api_key_env[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' <<< "$wsec" | head -n 1)"
+
+  if [[ "$mbase" == "http://127.0.0.1:18080/v1" ]]; then
+    ok "client maki [weave] base_url (1 section examined)"
+  else
+    fail "client maki [weave] base_url" "got ${mbase:-<unset>}, expected \"http://127.0.0.1:18080/v1\""
+  fi
+  if [[ "$menv" == "WEAVE_ROUTER_KEY" ]]; then
+    ok "client maki [weave] api_key_env (1 section examined)"
+  else
+    fail "client maki [weave] api_key_env" "got ${menv:-<unset>}, expected \"WEAVE_ROUTER_KEY\""
+  fi
+  if grep -qE '^[[:space:]]*api_key[[:space:]]*=' <<< "$wsec"; then
+    fail "client maki [weave] no plaintext api_key" "[weave] section contains an api_key = line (use api_key_env instead; the value is never printed by this script)"
+  else
+    ok "client maki [weave] has no plaintext api_key (1 section examined)"
+  fi
+
+  local dm n=0 bad=0
+  local -a badvals=()
+  while IFS= read -r dm; do
+    [[ -z "$dm" ]] && continue
+    n=$((n + 1))
+    if is_guard_violation "$dm"; then
+      badvals+=("$dm")
+      bad=$((bad + 1))
+    fi
+  done < <(sed -n 's/^[[:space:]]*default_model[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$f")
+  if (( bad == 0 )); then
+    ok "client maki default_model guard ($n examined)"
+  else
+    fail "client maki default_model guard ($n examined)" "static-thrifty / auto/* ids found: ${badvals[*]}"
+  fi
+}
+
+# ------------------------------------------------------------------- main
+
+ALL_CLIENTS=(opencode omo omnigent dsh jcode vix droid maki)
+
+mode_router=0
+mode_map=0
+mode_routes=0
+mode_all=0
+declare -a clients=()
+
+if (( $# == 0 )); then
+  usage >&2
+  exit 2
+fi
+
+while (( $# > 0 )); do
+  case "$1" in
+    --router)     mode_router=1 ;;
+    --map-values) mode_map=1 ;;
+    --routes)     mode_routes=1 ;;
+    --all)        mode_all=1 ;;
+    -h|--help)    usage ; exit 0 ;;
+    --client)
+      shift
+      if (( $# == 0 )); then
+        printf -- '--client requires a name (one of: %s)\n' "${ALL_CLIENTS[*]}" >&2
+        exit 2
+      fi
+      found=0
+      for c in "${ALL_CLIENTS[@]}"; do
+        [[ "$1" == "$c" ]] && found=1
+      done
+      if (( found == 0 )); then
+        printf 'unknown client: %s (one of: %s)\n' "$1" "${ALL_CLIENTS[*]}" >&2
+        exit 2
+      fi
+      clients+=("$1")
+      ;;
+    *)
+      printf 'unknown flag: %s\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+if (( mode_all == 1 )); then
+  mode_router=1
+  mode_map=1
+  mode_routes=1
+  if (( ${#clients[@]} == 0 )); then
+    clients=("${ALL_CLIENTS[@]}")
+  fi
+fi
+
+(( mode_router == 1 )) && check_router
+(( mode_map == 1 )) && check_map_values
+(( mode_routes == 1 )) && check_routes
+
+if (( ${#clients[@]} > 0 )); then
+  for c in "${clients[@]}"; do
+    case "$c" in
+      opencode) check_client_opencode ;;
+      omo)      check_client_omo ;;
+      omnigent) check_client_omnigent ;;
+      dsh)      check_client_dsh ;;
+      jcode)    check_client_jcode ;;
+      vix)      check_client_vix ;;
+      droid)    check_client_droid ;;
+      maki)     check_client_maki ;;
+    esac
+  done
+fi
+
+printf '\nsummary: %d ok, %d FAIL, %d skip\n' "$PASS" "$FAIL" "$SKIP"
+if (( FAIL > 0 )); then
+  exit 1
+fi
+exit 0

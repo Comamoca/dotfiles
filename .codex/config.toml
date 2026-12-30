@@ -1,0 +1,6 @@
+[mcp_servers.playwright]
+command = "/nix/store/nv5p9vdjva8xbzk0yq6xj2dcv5911gk7-playwright-mcp-0.0.68/bin/playwright-mcp"
+args = [
+    "--executable-path",
+    "/nix/store/jhmp9kj913vng0asrcpsi2fxvwj9vv0s-chromium-146.0.7680.153/bin/chromium",
+]

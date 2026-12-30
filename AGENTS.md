@@ -419,6 +419,15 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   上流のフローティングモード）。ホットリロードは前の状態を引き継ぐので、
   フローティングで保存されたワークスペースはフローティングのまま戻る。
   上流の `window-manager.ts` を取り込み直すときは `dotfiles:` の箇所を移植する。
+- `Print` は DMS の screenshot UI（`dms screenshot`、既定は region 選択）を開く。
+  ShojiWM は wlr-screencopy と wlr-layer-shell を持つので動く（2026-12-30 実測。
+  選択レイヤーは `keyboard_interactivity=exclusive` で開き、Escape で取り消せる）。
+  保存先・クリップボード・通知は DMS の設定（既定は
+  `~/Pictures/Screenshots` とクリップボード）に従う。`Alt+Print`
+  （niri の screenshot-window）は `dms screenshot window` が Hyprland / Mango /
+  niri 専用で `window capture requires Hyprland, Mango, or niri` になるので、
+  フォーカス中の窓の矩形を grim で撮る（`src/niri-binds.ts` の
+  screenshot-window）。
 - オーバービュー (niri と同じく全ワークスペースを縦に並べて引いた視点) は
   上流の既定の設定に含まれている。`src/overview.tsx` の `createOverview` を
   `index.tsx` が `COMPOSITOR.rendering.composition` の最初に見る
@@ -607,10 +616,21 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   しない。activation はファイルが無いときだけ実体として置く。待ち受けと Web UI
   の有効化はユニットの環境変数 (`PASEO_LISTEN` / `PASEO_WEB_UI_ENABLED`) でも
   渡してあるので、設定ファイルが既定値のままでも 16119 で上がる。
-- Paseo からの jcode は ACP のカスタムプロバイダー (`agents.providers.jcode`)。
-  専用サーバー `jcode-paseo.service` (`/run/user/1000/jcode-paseo.sock`、Claude 既定)
-  に繋ぐ。TUI の共有サーバー (`jcode.sock`) に向けると別プロバイダーに送られて
-  失敗する。
+- Paseo からの jcode は ACP のカスタムプロバイダー。2 つ登録してある。
+  `jcode` → `jcode-paseo.service`(`/run/user/1000/jcode-paseo.sock`、Claude 既定、
+  `claude-opus-5-6`)、`jcode-fireworks` → `jcode-paseo-fireworks.service`
+  (`/run/user/1000/jcode-paseo-fw.sock`、`--provider fireworks`、
+  `accounts/fireworks/models/qwen4-max`)。TUI の共有サーバー (`jcode.sock`) に
+  向けると別プロバイダーに送られて失敗する。
+- `jcode acp` は `--provider` / `--model` を無視するので、Paseo 側でモデルを
+  変えてもプロバイダーは跨げない。Claude の 5 時間枠が尽きると
+  「No tokens/providers left … 429」で死ぬため、Fireworks 固定のサーバーを
+  別ソケットに立てて逃げ道にしてある。jcode のモデル名単体は `auto` 解決で
+  OpenRouter に化ける (`accounts/fireworks/models/...` でも 401)。
+- jcode サーバーはクライアント 0 のまま 5 分で idle 終了する (exit 44、
+  `IDLE_TIMEOUT_SECS` は固定)。`--debug-socket` でも止まらない。ユニットは
+  `Restart=always` なので `NRestarts` が 12/時ずつ増えるが異常ではない。
+  ソケットが無い瞬間は `jcode acp` が自分でサーバーを生やす。
 - 詳細は `docs/paseo.md`。
 
 ### Firefox enterprise policy（Browser Agent Bridge の自動無効化防止）

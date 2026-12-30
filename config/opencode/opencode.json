@@ -1,0 +1,309 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "weave": {
+      "name": "Weave Router",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://127.0.0.1:18080/v1"
+      },
+      "models": {
+        "auto": {
+          "name": "Weave Auto (router-scored)",
+          "limit": {
+            "context": 1048576,
+            "output": 384000
+          }
+        },
+        "deepseek/deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash",
+          "limit": {
+            "context": 1048576,
+            "output": 131072
+          }
+        },
+        "z-ai/glm-5.3-flash": {
+          "name": "GLM 5.3 Flash",
+          "limit": {
+            "context": 1048576,
+            "output": 131072
+          }
+        },
+        "qwen/qwen3.8-flash": {
+          "name": "Qwen3.8 Flash",
+          "limit": {
+            "context": 1048576,
+            "output": 131072
+          }
+        },
+        "deepseek/deepseek-v4-pro-0813": {
+          "name": "DeepSeek V4 Pro (0813)",
+          "limit": {
+            "context": 1048576,
+            "output": 384000
+          }
+        },
+        "z-ai/glm-5.3": {
+          "name": "GLM 5.3",
+          "limit": {
+            "context": 1048576,
+            "output": 131072
+          }
+        },
+        "moonshotai/kimi-k2.7": {
+          "name": "Kimi K2.7 Code",
+          "limit": {
+            "context": 262144,
+            "output": 131072
+          }
+        },
+        "moonshotai/kimi-k3.1-pro": {
+          "name": "Kimi K3.1 Pro",
+          "limit": {
+            "context": 1048576,
+            "output": 1048576
+          }
+        }
+      }
+    },
+    "omniroute": {
+      "name": "OmniRoute",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://127.0.0.1:20128/v1"
+      },
+      "models": {
+        "static-thrifty": {
+          "name": "Static Thrifty (OmniRoute)",
+          "limit": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "cost": {
+            "input": 0.3817,
+            "output": 1.53,
+            "cache_read": 0.0775
+          }
+        },
+        "auto/best-coding": {
+          "name": "Auto Best Coding",
+          "cost": {
+            "input": 0.654,
+            "output": 2.1334,
+            "cache_read": 0.1262
+          }
+        },
+        "auto/best-reasoning": {
+          "name": "Auto Best Reasoning",
+          "cost": {
+            "input": 0.654,
+            "output": 2.1334,
+            "cache_read": 0.1262
+          }
+        },
+        "auto/best-fast": {
+          "name": "Auto Best Fast",
+          "cost": {
+            "input": 0.654,
+            "output": 2.1334,
+            "cache_read": 0.1262
+          }
+        },
+        "opencode-go/deepseek-v4-flash": {
+          "name": "DeepSeek V4 Flash (OmniRoute)",
+          "cost": {
+            "input": 0.22,
+            "output": 0.66,
+            "cache_read": 0.007,
+            "cache_write": 0.22
+          }
+        },
+        "opencode-go/deepseek-v4-flash-vision-exp": {
+          "name": "DeepSeek V4 Flash Vision (OmniRoute)",
+          "cost": {
+            "input": 0.3,
+            "output": 1.2,
+            "cache_read": 0.006,
+            "cache_write": 0
+          }
+        },
+        "opencode-go/deepseek-v4-pro": {
+          "name": "DeepSeek V4 Pro (OmniRoute)",
+          "cost": {
+            "input": 0.66,
+            "output": 1.98,
+            "cache_read": 0.022,
+            "cache_write": 0.66
+          }
+        },
+        "opencode-go/deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash (OmniRoute)",
+          "cost": {
+            "input": 0.3,
+            "output": 1.2,
+            "cache_read": 0.006
+          }
+        },
+        "opencode-go/glm-5.2": {
+          "name": "GLM 5.2 (OmniRoute)",
+          "cost": {
+            "input": 1.4,
+            "output": 4.4,
+            "cache_read": 0.26,
+            "cache_write": 0
+          }
+        },
+        "opencode-go/gpt-5.6-luna": {
+          "name": "GPT 5.6 Luna (OmniRoute)",
+          "cost": {
+            "input": 0.2,
+            "output": 1.2,
+            "cache_read": 0.02,
+            "cache_write": 0.25
+          }
+        },
+        "opencode-go/kimi-k3": {
+          "name": "Kimi K3 (OmniRoute)",
+          "cost": {
+            "input": 3,
+            "output": 15,
+            "cache_read": 0.3
+          }
+        },
+        "opencode-go/mimo-v2.5": {
+          "name": "MiMo V2.5 (OmniRoute)",
+          "cost": {
+            "input": 0.14,
+            "output": 0.28,
+            "cache_read": 0.003
+          }
+        },
+        "opencode-go/mimo-v2.5-pro": {
+          "name": "MiMo V2.5 Pro (OmniRoute)",
+          "cost": {
+            "input": 0.435,
+            "output": 0.87,
+            "cache_read": 0.004
+          }
+        },
+        "opencode-go/minimax-m2.7": {
+          "name": "MiniMax M2.7 (OmniRoute)",
+          "cost": {
+            "input": 0.4,
+            "output": 1.6,
+            "cache_read": 0.2,
+            "cache_write": 0.4
+          }
+        },
+        "opencode-go/minimax-m3": {
+          "name": "MiniMax M3 (OmniRoute)",
+          "cost": {
+            "input": 0.5,
+            "output": 2,
+            "cache_read": 0.25,
+            "cache_write": 0.5
+          }
+        },
+        "opencode-go/qwen3.7-plus": {
+          "name": "Qwen 3.7 Plus (OmniRoute)",
+          "cost": {
+            "input": 0.282,
+            "output": 1.128,
+            "cache_read": 0.056,
+            "cache_write": 0.353
+          }
+        }
+      }
+    },
+    "ollama": {
+      "models": {
+        "qwen2.5-coder:0.5b": {
+          "_launch": true,
+          "name": "qwen2.5-coder:0.5b"
+        }
+      },
+      "name": "Ollama (local)",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://127.0.0.1:11434/v1"
+      }
+    }
+  },
+  "plugin": [
+    "oh-my-openagent",
+    [
+      "opencode-model-router",
+      {
+        "type": "npm",
+        "package": "opencode-model-router"
+      }
+    ],
+    "/home/coma/.config/opencode/plugins/btw.ts",
+    "/home/coma/.config/opencode/plugins/omniroute-combos.ts",
+    "/home/coma/.config/opencode/plugins/weave-key.ts"
+  ],
+  "default_agent": "​Sisyphus - Ultraworker",
+  "model": "weave/auto",
+  "small_model": "weave/auto",
+  "mcp": {
+    "agentmemory": {
+      "type": "local",
+      "command": [
+        "bunx",
+        "-y",
+        "@agentmemory/mcp"
+      ],
+      "enabled": true
+    },
+    "context7": {
+      "type": "remote",
+      "url": "https://mcp.context7.com/mcp",
+      "enabled": true,
+      "oauth": false
+    },
+    "deepwiki": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "deepwiki-mcp"
+      ],
+      "enabled": true
+    },
+    "firefox-devtools": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "@mozilla/firefox-devtools-mcp@latest",
+        "--connectExisting"
+      ],
+      "env": {
+        "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1"
+      },
+      "enabled": false
+    },
+    "grep_app": {
+      "type": "remote",
+      "url": "https://mcp.grep.app",
+      "enabled": false,
+      "oauth": false
+    },
+    "vibe_kanban": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "vibe-kanban@latest",
+        "--mcp"
+      ],
+      "enabled": false
+    },
+    "websearch": {
+      "type": "remote",
+      "url": "https://mcp.exa.ai/mcp?tools=web_search_exa",
+      "enabled": true,
+      "oauth": false
+    }
+  }
+}

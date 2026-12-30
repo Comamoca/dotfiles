@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# org-project — 現在のリポジトリに対応する org ファイルのパス・内容を表示する。
+#
+#   org-project        パスを 1 行目に、続けて内容を出力する
+#   org-project -p     絶対パスだけ出力する (ファイルが無くても出す)
+#   org-project -c     内容だけ出力する
+#   org-project -h     このヘルプ
+#
+# 対応規則は emacs.d/init.el の `my/project-notes-file' と同じ:
+#   <ORG_DIR>/project/<author>/<repo>.org
+#   author = リポジトリの親ディレクトリ名 / repo = リポジトリのディレクトリ名
+# git worktree はメインリポジトリの org に解決する。
+# ORG_DIR の既定は ~/.ghq/github.com/Comamoca/org (環境変数 ORG_PROJECT_DIR で変更可)。
+set -euo pipefail
+
+org_dir="${ORG_PROJECT_DIR:-$HOME/.ghq/github.com/Comamoca/org}"
+
+mode=both
+case "${1:-}" in
+  -p | --path) mode=path ;;
+  -c | --content) mode=content ;;
+  -h | --help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  "") ;;
+  *) echo "org-project: unknown option: $1" >&2; exit 2 ;;
+esac
+
+# worktree でもメインリポジトリの .git を指す --git-common-dir から root を求める
+common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || {
+  echo "org-project: not inside a git repository" >&2
+  exit 1
+}
+root=$(dirname "$common")
+repo=$(basename "$root")
+author=$(basename "$(dirname "$root")")
+file="$org_dir/project/$author/$repo.org"
+
+case "$mode" in
+  path) printf '%s\n' "$file" ;;
+  content | both)
+    if [ ! -f "$file" ]; then
+      echo "org-project: not found: $file" >&2
+      exit 1
+    fi
+    [ "$mode" = both ] && printf '%s\n\n' "$file"
+    cat "$file"
+    ;;
+esac

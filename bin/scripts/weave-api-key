@@ -1,0 +1,6 @@
+#!/bin/sh
+# weave-api-key — print WEAVE_ROUTER_KEY for droid's apiKeyHelper.
+# Prints the key value and nothing else. Never logs or stores it.
+set -eu
+WEAVE_ROUTER_KEY="${WEAVE_ROUTER_KEY:-$(sed -n 's/^WEAVE_ROUTER_KEY=//p' /run/user/1000/weave-os.env)}"
+printf '%s\n' "$WEAVE_ROUTER_KEY"

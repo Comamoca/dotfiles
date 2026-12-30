@@ -32,8 +32,7 @@ let
   system = stdenvNoCC.hostPlatform.system;
 
   source =
-    sources.${system}
-      or (throw "provenant: upstream publishes no prebuilt binary for ${system}");
+    sources.${system} or (throw "provenant: upstream publishes no prebuilt binary for ${system}");
 in
 stdenvNoCC.mkDerivation {
   pname = "provenant";

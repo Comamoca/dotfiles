@@ -13,54 +13,57 @@ let
 
   # nixpkgs only provides the top-level `cocoapods` for darwin; elsewhere the
   # Ruby gem is the only build that yields the `pod` executable.
-  cocoapods = if pkgs.stdenv.hostPlatform.isDarwin then pkgs.cocoapods else pkgs.rubyPackages.cocoapods;
+  cocoapods =
+    if pkgs.stdenv.hostPlatform.isDarwin then pkgs.cocoapods else pkgs.rubyPackages.cocoapods;
 
   # Everything `ort requirements` reports as needed, so that the tools are
   # discoverable on the launcher's PATH. Tools missing from nixpkgs are
   # packaged in this repository alongside ort.
-  dependencies = with pkgs; [
-    # Package managers
-    bazel
-    buildozer
-    cargo
-    conan
-    dart # 'dart' for Pub
-    fnm
-    # gleam-overlay を適用しているので pkgs.gleam はバージョンの attrset。
-    # 素の derivation ではないため .bin.latest まで下りる (packages/development.nix と同じ)。
-    gleam.bin.latest
-    go
-    nodejs_24 # 'node' and 'npm'
-    bun
-    pnpm
-    pipenv
-    poetry
-    sbt
-    stack
-    swift
-    yarn
-    phpPackages.composer # 'composer'
+  dependencies =
+    with pkgs;
+    [
+      # Package managers
+      bazel
+      buildozer
+      cargo
+      conan
+      dart # 'dart' for Pub
+      fnm
+      # gleam-overlay を適用しているので pkgs.gleam はバージョンの attrset。
+      # 素の derivation ではないため .bin.latest まで下りる (packages/development.nix と同じ)。
+      gleam.bin.latest
+      go
+      nodejs_24 # 'node' and 'npm'
+      bun
+      pnpm
+      pipenv
+      poetry
+      sbt
+      stack
+      swift
+      yarn
+      phpPackages.composer # 'composer'
 
-    # Scanners
-    askalono
-    licensee
-    python3Packages.scancode-toolkit # 'scancode'
+      # Scanners
+      askalono
+      licensee
+      python3Packages.scancode-toolkit # 'scancode'
 
-    # Version control systems
-    git
-    git-repo # 'repo'
-    mercurial # 'hg'
-  ]
-  ++ [
-    cocoapods # 'pod'
-    (pkgs.callPackage ../abom/package.nix { })
-    (pkgs.callPackage ../bombom/package.nix { })
-    (pkgs.callPackage ../bower/package.nix { })
-    (pkgs.callPackage ../mix_sbom/package.nix { })
-    (pkgs.callPackage ../nuget-inspector/package.nix { })
-    (pkgs.callPackage ../python-inspector/package.nix { })
-    (pkgs.callPackage ../provenant/package.nix { })
-  ];
+      # Version control systems
+      git
+      git-repo # 'repo'
+      mercurial # 'hg'
+    ]
+    ++ [
+      cocoapods # 'pod'
+      (pkgs.callPackage ../abom/package.nix { })
+      (pkgs.callPackage ../bombom/package.nix { })
+      (pkgs.callPackage ../bower/package.nix { })
+      (pkgs.callPackage ../mix_sbom/package.nix { })
+      (pkgs.callPackage ../nuget-inspector/package.nix { })
+      (pkgs.callPackage ../python-inspector/package.nix { })
+      (pkgs.callPackage ../provenant/package.nix { })
+    ];
 in
 stdenvNoCC.mkDerivation {
   pname = "ort";
