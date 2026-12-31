@@ -67,7 +67,8 @@ with pkgs;
   rsync
   slurp
   swaybg
-  swaynotificationcenter
+  # swaynotificationcenter: 通知は DMS が担う。入っていると DMS が落ちた瞬間に
+  # D-Bus 起動で org.freedesktop.Notifications を奪うので入れない。
   swaylock
   squashfsTools
   texinfo

@@ -251,13 +251,19 @@ layout {
 
 // Startup applications from sway config
 spawn-at-startup "nm-applet"
-spawn-at-startup "dms" "run"
+// DMS は systemd の dms.service (Restart=on-failure) で動かす。"dms" "run" を直接
+// spawn すると、落ちたときに誰も再起動しない (2026-12-05: サスペンド復帰時の画面の
+// 付け外しで quickshell が Wayland プロトコルエラーで落ち、バーが消えたままになった)。
+// dms.service は graphical-session.target からも起動されるが、home-manager switch 前でも
+// パッケージ同梱の dms.service で起動できるよう明示的に start する (起動済みなら何もしない)。
+spawn-at-startup "systemctl" "--user" "start" "dms.service"
 // spawn-at-startup "au" "run"
 // 初期フォーカスを term ワークスペースに設定
 spawn-at-startup "bash" "-c" "sleep 0.5 && niri msg action focus-workspace 'term'"
 spawn-at-startup "fcitx5"
 // 通知サーバは DMS の NotificationServer が担う。swaync と sandsmark-notificationd は
-// org.freedesktop.Notifications を奪い合うため起動しない。
+// org.freedesktop.Notifications を奪い合うため起動しない。swaync はパッケージごと外している
+// (入っていると DMS が落ちた瞬間に D-Bus 起動で名前を取り、再起動した DMS が通知を受けられない)。
 // (sandsmark-notificationd は Discord の未読バッジ用に試した名残で、現在は使っていない)
 spawn-at-startup "wlsunset" "-t" "5500"
 // xwayland-satellite — DiscordなどのElectronアプリがX11を必要とするため
