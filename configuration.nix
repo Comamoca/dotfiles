@@ -630,7 +630,14 @@ in
   services.displayManager.defaultSession = "niri";
 
   services.envfs.enable = true;
-  services.tailscale.enable = true;
+  # tailnet から tailscaled 自身の SSH サーバー (Tailscale SSH) で入れるようにする。
+  # 認可は tailnet ポリシーの ssh ルールで決まり、鍵の配布は要らない。
+  # comabook は authKeyFile を使わないので extraUpFlags (autoconnect 時のみ適用) ではなく、
+  # 起動ごとに `tailscale set` を掛ける extraSetFlags を使う。
+  services.tailscale = {
+    enable = true;
+    extraSetFlags = [ "--ssh" ];
+  };
 
   # services.mako.enable = true;
   # services.mako.catppuccin.enable = true;
@@ -860,8 +867,22 @@ in
       KbdInteractiveAuthentication = false;
       PermitRootLogin = "no";
     };
+    # 既定の openFirewall = true だと 22 番が全インターフェースに開き、
+    # trustedInterfaces = [ "tailscale0" ] による絞り込みが無効になる。
+    # 開けるのは tailscale0 (trustedInterfaces) だけにする。
+    openFirewall = false;
   };
-  users.users.coma.openssh.authorizedKeys.keyFiles = [ /home/coma/.ssh/id_ed25519.pub ];
+  # pixel-9a (Termux) の herdr から `herdr --remote comabook` /
+  # `herdr machine add comabook` で comabook の herdr を操作するための鍵。
+  # herdr は SSH で入って PATH 上の herdr (~/.nix-profile/bin) を使うだけなので、
+  # 必要なのはこの鍵の許可だけ (TCP の listen や firewall の変更は不要)。
+  # u0_a588 は orangepi5 にも登録済みの鍵、u0_a610 は ~/.ssh/authorized_keys に
+  # 手で入っていた鍵。どちらが現行の Termux 鍵か未確認なので両方許可している。
+  users.users.coma.openssh.authorizedKeys.keys = [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGHn646g17wEv7rZoSKQCFNGGyLqVJnQ9mlEn7aQuOLj coma@comabook"
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPL4pgOxCwPRIGRDuIt7KeExLZqNdQ3VsbAqgGeaLNV u0_a588@localhost"
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID/WvqcjHqtarCdEoozqpcwSG3S/Cl0nSOscGkxlFiMr u0_a610@localhost"
+  ];
 
   # Android Debug Bridge
   # programs.adb.enable = true;
