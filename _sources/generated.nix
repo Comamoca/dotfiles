@@ -437,6 +437,18 @@
     };
     date = "2026-06-15";
   };
+  md-mode = {
+    pname = "md-mode";
+    version = "7bb4be3afed4400aa7796f8e2f7b06e253bb4c05";
+    src = fetchFromGitHub {
+      owner = "yibie";
+      repo = "md-mode";
+      rev = "7bb4be3afed4400aa7796f8e2f7b06e253bb4c05";
+      fetchSubmodules = false;
+      sha256 = "sha256-qsTt6/zG0bhYPpvfK2IbLlSyI4WO9Gw/tKWf8NLSAIU=";
+    };
+    date = "2026-12-24";
+  };
   minimal-dashboard = {
     pname = "minimal-dashboard";
     version = "260a074d44eaa9e49576dca24c09cca54f1e193d";
@@ -583,6 +595,18 @@
       sha256 = "sha256-OXSAddeRkae083Uc93WNTg72z0tI5a+SK3N9XYcb98k=";
     };
     date = "2026-08-19";
+  };
+  pstack-claude = {
+    pname = "pstack-claude";
+    version = "6c45794659d458f30857cb78880a4f926cda7a75";
+    src = fetchFromGitHub {
+      owner = "michael-denyer";
+      repo = "pstack-claude";
+      rev = "6c45794659d458f30857cb78880a4f926cda7a75";
+      fetchSubmodules = false;
+      sha256 = "sha256-PRD6XLseiWjj5IHMmxhRkXVZY8tIcDAXj824rfstlKc=";
+    };
+    date = "2026-12-24";
   };
   python-mode = {
     pname = "python-mode";
@@ -2208,6 +2232,22 @@
     };
     date = "2026-08-14";
   };
+  secretlint-linux-arm64 = {
+    pname = "secretlint-linux-arm64";
+    version = "15.2.0";
+    src = fetchurl {
+      url = "https://github.com/secretlint/secretlint/releases/download/v15.2.0/secretlint-15.2.0-linux-arm64";
+      sha256 = "sha256-nK4xdtfSctTlSjXK91Jn3g1hwxg4La9ryTjbWOz6OKU=";
+    };
+  };
+  secretlint-linux-x64 = {
+    pname = "secretlint-linux-x64";
+    version = "15.2.0";
+    src = fetchurl {
+      url = "https://github.com/secretlint/secretlint/releases/download/v15.2.0/secretlint-15.2.0-linux-x64";
+      sha256 = "sha256-h/GVKw/Reiuu2llj9GlD94sw2ggfE1TCAeCtesHQgU8=";
+    };
+  };
   shell-maker = {
     pname = "shell-maker";
     version = "dcc05a8cf24eb62f2f611fd2d009a161fada5f6e";
@@ -2281,17 +2321,17 @@
       sha256 = "sha256-fbmrwb2MINxBdYpiLILPtGMmPzrrTRUYOT13eh1QHYg=";
     };
   };
-  takt = {
-    pname = "takt";
-    version = "94cd580deff312a0e1f89ee7fa8af9d90ff06cfb";
+  textui = {
+    pname = "textui";
+    version = "f3bf19109a1e5304ffcadd61809e975b47350e7c";
     src = fetchFromGitHub {
-      owner = "nrslib";
-      repo = "takt";
-      rev = "94cd580deff312a0e1f89ee7fa8af9d90ff06cfb";
+      owner = "yibie";
+      repo = "textui";
+      rev = "f3bf19109a1e5304ffcadd61809e975b47350e7c";
       fetchSubmodules = false;
-      sha256 = "sha256-GwgsAWbAHL9Bm1N9BtwJCwgtaagKqSYxkAXXCwmDdKo=";
+      sha256 = "sha256-wykekboJStk5Nv8tpYpgzgQTT+4W9hQlOndZbI6SLR0=";
     };
-    date = "2026-10-06";
+    date = "2026-10-25";
   };
   tramps3 = {
     pname = "tramps3";

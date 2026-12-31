@@ -218,10 +218,6 @@ fetch.github = "xenodium/acp.el"
 src.git = "https://github.com/xenodium/shell-maker"
 fetch.github = "xenodium/shell-maker"
 
-[takt]
-src.git = "https://github.com/nrslib/takt"
-fetch.github = "nrslib/takt"
-
 [picoclaw]
 src.git = "https://github.com/sipeed/picoclaw"
 fetch.git = "https://github.com/sipeed/picoclaw"
@@ -1066,6 +1062,16 @@ fetch.git = "https://github.com/emacs-taskrunner/emacs-taskrunner"
 src.git = "https://github.com/eddof13/herdr.el"
 fetch.github = "eddof13/herdr.el"
 
+# textui (Emacs 用テキスト UI ライブラリ。md-mode の依存)
+[textui]
+src.git = "https://github.com/yibie/textui"
+fetch.github = "yibie/textui"
+
+# md-mode (textui ベースの Markdown 編集・レンダリングモード)
+[md-mode]
+src.git = "https://github.com/yibie/md-mode"
+fetch.github = "yibie/md-mode"
+
 # efm-license-lint (Gleam マニフェストのライセンス診断)
 # private リポジトリのため tarball は token 必須。`git ls-remote` と
 # `nix-prefetch-git` は HTTPS 経由の git 認証 (~/.gitconfig / credential helper)
@@ -1075,6 +1081,25 @@ fetch.github = "eddof13/herdr.el"
 [efm-license-lint]
 src.git = "https://github.com/Comamoca/efm-license-lint"
 fetch.git = "https://github.com/Comamoca/efm-license-lint"
+
+# pstack-claude (Claude Code 向け pstack プラグイン / marketplace)
+# リポジトリルートに .claude-plugin/marketplace.json があるので、home.nix で
+# ~/.claude/plugins/marketplaces/pstack-claude にそのまま配置する。
+[pstack-claude]
+src.git = "https://github.com/michael-denyer/pstack-claude"
+fetch.github = "michael-denyer/pstack-claude"
+
+# secretlint: upstream の GitHub Release が配布する bun compile 済み単一バイナリ。
+# タグは v 付き (v14.0.0)、アセット名は v 無し (secretlint-14.0.0-linux-x64)。
+[secretlint-linux-x64]
+src.github = "secretlint/secretlint"
+src.prefix = "v"
+fetch.url = "https://github.com/secretlint/secretlint/releases/download/v$ver/secretlint-$ver-linux-x64"
+
+[secretlint-linux-arm64]
+src.github = "secretlint/secretlint"
+src.prefix = "v"
+fetch.url = "https://github.com/secretlint/secretlint/releases/download/v$ver/secretlint-$ver-linux-arm64"
 
 # lispm-agent (Emacs の中で動く AI エージェント。LispM の本体)
 # 依存の lispm-ui / lispm-kernel / lispm-auth も別リポジトリなので、

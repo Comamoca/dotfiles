@@ -737,6 +737,27 @@
         },
         "version": "2d172809cbdb2a40d86b28ad73bd65547cefe0e1"
     },
+    "md-mode": {
+        "cargoLock": null,
+        "date": "2026-12-24",
+        "extract": null,
+        "name": "md-mode",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "deepClone": false,
+            "fetchSubmodules": false,
+            "leaveDotGit": false,
+            "name": null,
+            "owner": "yibie",
+            "repo": "md-mode",
+            "rev": "7bb4be3afed4400aa7796f8e2f7b06e253bb4c05",
+            "sha256": "sha256-qsTt6/zG0bhYPpvfK2IbLlSyI4WO9Gw/tKWf8NLSAIU=",
+            "sparseCheckout": [],
+            "type": "github"
+        },
+        "version": "7bb4be3afed4400aa7796f8e2f7b06e253bb4c05"
+    },
     "minimal-dashboard": {
         "cargoLock": null,
         "date": "2026-07-10",
@@ -970,6 +991,27 @@
             "url": "https://github.com/sipeed/picoclaw"
         },
         "version": "bbf6893ca7afad27f1d00a0f5a45982a549c6ed6"
+    },
+    "pstack-claude": {
+        "cargoLock": null,
+        "date": "2026-12-24",
+        "extract": null,
+        "name": "pstack-claude",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "deepClone": false,
+            "fetchSubmodules": false,
+            "leaveDotGit": false,
+            "name": null,
+            "owner": "michael-denyer",
+            "repo": "pstack-claude",
+            "rev": "6c45794659d458f30857cb78880a4f926cda7a75",
+            "sha256": "sha256-PRD6XLseiWjj5IHMmxhRkXVZY8tIcDAXj824rfstlKc=",
+            "sparseCheckout": [],
+            "type": "github"
+        },
+        "version": "6c45794659d458f30857cb78880a4f926cda7a75"
     },
     "python-mode": {
         "cargoLock": null,
@@ -4000,6 +4042,36 @@
         },
         "version": "93eaf681a9626cf5457ac27b0ccdfd7ffb2f25d8"
     },
+    "secretlint-linux-arm64": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "secretlint-linux-arm64",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-nK4xdtfSctTlSjXK91Jn3g1hwxg4La9ryTjbWOz6OKU=",
+            "type": "url",
+            "url": "https://github.com/secretlint/secretlint/releases/download/v15.2.0/secretlint-15.2.0-linux-arm64"
+        },
+        "version": "15.2.0"
+    },
+    "secretlint-linux-x64": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "secretlint-linux-x64",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-h/GVKw/Reiuu2llj9GlD94sw2ggfE1TCAeCtesHQgU8=",
+            "type": "url",
+            "url": "https://github.com/secretlint/secretlint/releases/download/v15.2.0/secretlint-15.2.0-linux-x64"
+        },
+        "version": "15.2.0"
+    },
     "shell-maker": {
         "cargoLock": null,
         "date": "2026-10-01",
@@ -4129,11 +4201,11 @@
         },
         "version": "latest"
     },
-    "takt": {
+    "textui": {
         "cargoLock": null,
-        "date": "2026-10-06",
+        "date": "2026-10-25",
         "extract": null,
-        "name": "takt",
+        "name": "textui",
         "passthru": null,
         "pinned": false,
         "src": {
@@ -4141,14 +4213,14 @@
             "fetchSubmodules": false,
             "leaveDotGit": false,
             "name": null,
-            "owner": "nrslib",
-            "repo": "takt",
-            "rev": "94cd580deff312a0e1f89ee7fa8af9d90ff06cfb",
-            "sha256": "sha256-GwgsAWbAHL9Bm1N9BtwJCwgtaagKqSYxkAXXCwmDdKo=",
+            "owner": "yibie",
+            "repo": "textui",
+            "rev": "f3bf19109a1e5304ffcadd61809e975b47350e7c",
+            "sha256": "sha256-wykekboJStk5Nv8tpYpgzgQTT+4W9hQlOndZbI6SLR0=",
             "sparseCheckout": [],
             "type": "github"
         },
-        "version": "94cd580deff312a0e1f89ee7fa8af9d90ff06cfb"
+        "version": "f3bf19109a1e5304ffcadd61809e975b47350e7c"
     },
     "tramps3": {
         "cargoLock": null,
