@@ -427,6 +427,18 @@ rec {
         format = "yaml";
         mode = "0600";
       };
+      # Cloudflare Tunnel (paseo.comamoca.dev) のトンネルトークン。
+      # トンネル名 "paseo" (id: 43902e27-e38a-4384-a161-1aeebc37c797) は
+      # `cf zero-trust tunnels cloudflared create --config-src cloudflare` で作成し、
+      # ingress は paseo.comamoca.dev → http://127.0.0.1:16119。
+      # 0600 で ~/.config/cloudflared/paseo-token に復号される。
+      "paseo-cloudflared-token" = {
+        sopsFile = ./secrets/paseo-cloudflared-token.yaml;
+        key = "paseo-cloudflared-token";
+        path = "${home.homeDirectory}/.config/cloudflared/paseo-token";
+        format = "yaml";
+        mode = "0600";
+      };
       "weave-os" = {
         sopsFile = ./secrets/weave-os.env;
         path = "/run/user/1000/weave-os.env";
@@ -1886,6 +1898,39 @@ rec {
     Service = {
       Type = "simple";
       ExecStart = "${pkgs.cloudflared}/bin/cloudflared tunnel --no-autoupdate run --token-file ${config.sops.secrets.omnigent-cloudflared-token.path}";
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
+    Install = {
+      WantedBy = [ "default.target" ];
+    };
+  };
+
+  # paseo.comamoca.dev → Paseo デーモン (127.0.0.1:16119) への Cloudflare
+  # Tunnel。omnigent と同構成 (トンネルは remotely-managed なので ingress は
+  # Cloudflare 側の設定が正本)。WebSocket (/ws) も同じ ingress を通る。
+  #
+  # 守りは Cloudflare Access アプリ "paseo"
+  # (id: 158bc887-073f-4c55-9f50-288bf7d75a13, IdP: Cloudflare,
+  #  許可: comamoca.dev@gmail.com, セッション 24h) が担う。Paseo からは
+  # コマンドを実行できるエージェントを操作できるため、Access アプリを消すときは
+  # 先に DNS レコードを消す。
+  # Paseo は Host ヘッダを検査するので、paseo.service の PASEO_HOSTNAMES に
+  # paseo.comamoca.dev が無いと 403 になる。
+  systemd.user.services.cloudflared-paseo = {
+    Unit = {
+      Description = "Cloudflare Tunnel for paseo.comamoca.dev";
+      After = [
+        "network-online.target"
+        "sops-nix.service"
+        "paseo.service"
+      ];
+      Wants = [ "network-online.target" ];
+      X-SwitchMethod = "keep-old";
+    };
+    Service = {
+      Type = "simple";
+      ExecStart = "${pkgs.cloudflared}/bin/cloudflared tunnel --no-autoupdate run --token-file ${config.sops.secrets.paseo-cloudflared-token.path}";
       Restart = "on-failure";
       RestartSec = 5;
     };
