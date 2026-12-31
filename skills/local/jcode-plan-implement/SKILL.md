@@ -1,65 +1,66 @@
 ---
 name: jcode-plan-implement
-description: jcode で高性能モデルに実装計画を立てさせ、安価なモデルに実装させる流れ (jcode-plan-implement スクリプト) を使うとき、既定モデルやプロンプトを変えるとき、失敗したときに読む。
+description: jcode の会話内で高性能モデルが実装計画を立て、安価なモデル (swarm ワーカー) に実装させる /jcode-plan-implement。高性能モデルのセッションで使う。
 ---
 
-# jcode plan-implement
+# jcode plan-implement (jcode 内で実行)
 
-`bin/scripts/jcode-plan-implement/jcode-plan-implement` が、jcode の headless
-`run` を 2 回呼んで「強いモデルで計画 → 安いモデルで実装」を 1 コマンドで行う。
-実体は `~/.bin/scripts/jcode-plan-implement` への out-of-store symlink で、
-`home.nix` の `home.file` と `home.sessionPath`、`fish.nix` の `fish_add_path` で
-PATH に入る (fish はすぐ、sessionPath は再ログインから)。
+ユーザーが `/jcode-plan-implement <タスク>` を実行したら、この手順で進める。
+このセッション (高性能モデル) は計画だけを担当し、実装は安価なモデルの
+swarm ワーカーに任せる。
 
-## 流れ
+## 前提: config.toml
 
-1. planner: `jcode --quiet --no-update --no-selfdev -C <root> --tools
-   read,agentgrep,webfetch,websearch run --effort high --json <prompt>` で
-   計画だけを返させる。モデルは既定で `~/.jcode/config.toml` の既定
-   (`claude-opus-5-6`)。
-2. 返ってきた text を `~/.jcode/plans/<YYYYMMDD-HHMMSS>-<repo>.md` に保存する。
-   weave router の `✦ **Weave Router** ...` 行はここで落とす。
-3. implementer: `jcode ... -p fireworks --model
-   accounts/fireworks/models/deepseek-v4p1-flash run --json <plan 埋め込みプロンプト>`。
-   通常のツールで実装させ、commit はさせない。
+`~/.jcode/config.toml` の `[agents]` に次が要る (`swarm` ツールの `spawn` に
+`model` パラメータが出る)。共有デーモンは起動時にしか config を読まないので、
+変えたら `jcode --no-update server reload --force` で読み直す。
 
-## 使い方
-
-```sh
-jcode-plan-implement "認証のリトライを実装して"          # 計画 → 実装
-jcode-plan-implement --plan-only "タスク"                # 計画だけ。パスを stdout に出す
-jcode-plan-implement --from-plan ~/.jcode/plans/....md   # 既存の計画から実装だけ
+```toml
+[agents]
+swarm_model_selection = true
+swarm_model_allowlist = [
+  "fireworks:accounts/fireworks/models/deepseek-v4p1-flash",
+  "weave:deepseek/deepseek-v4.1-flash",
+]
 ```
 
-計画を手で直してから安いモデルに渡すときは `--plan-only` → 編集 →
-`--from-plan`。オプションと環境変数の一覧はスクリプト先頭と
-`docs/jcode-plan-implement.md`。終了コードは 0 成功、2 引数エラー、
-3 planner 失敗、4 implementer 失敗。
+## 手順
 
-## モデルを変える
+1. 実装はしない。コードを読み、実装計画を立てる。
+   - 計画を `~/.jcode/plans/<YYYYMMDD-HHMMSS>-<repo>.md` に write ツールで保存する
+     (ディレクトリは無ければ作る)。
+   - 変更するファイルパス、番号付きの手順、検証コマンドを含める。
+   - worktree の作成、ブランチ操作、コミットは計画に含めない。
+   - ユーザーが「計画だけ」と言ったら、保存した計画を提示して終わる。
+   - グローバル指示の `wt` や `takt -w review` はこのフローでは回さない
+     (会話が長引くだけなので、計画と検証は手順 3 の範囲で終える)。
+2. `swarm` ツールの `action=spawn` でワーカーを 1 つ起動する。
+   - `label`: `impl` などの短い名前
+   - `model`: `fireworks:accounts/fireworks/models/deepseek-v4p1-flash`
+     (allowlist にある他の安価モデルでもよい。既定の安価モデルはこれ)
+   - `tasks`: 計画の手順 (todo レーンとしてワーカーに渡る)
+   - `prompt`: 計画ファイルのパス、計画全文、進め方 (手順どおり実装し、テストや
+     検証コマンドを実行して確認する。git commit / git push はしない。`wt` や
+     `takt` も使わない。最後に変更ファイルと検証結果を短く報告する)
+3. `swarm` の `action=await_members` で完了を待つ。ワーカーの最終出力は
+   自動でこのセッションに届く。計画の検証コマンドを 1 回実行して確認し、
+   追加のレビューワークフロー (takt など) は回さない。
+4. 結果を短く報告する (計画ファイルのパス、変更ファイル、検証結果)。
 
-- `--planner PROVIDER[:MODEL]` / `--implementer PROVIDER[:MODEL]`、または環境変数
-  `JCODE_PLAN_PLANNER` / `JCODE_PLAN_IMPLEMENTER`。
-- PROVIDER が `~/.jcode/config.toml` の `[providers.<name>]` にあるなら
-  `--provider-profile`、なければ `-p` として渡す。`weave` / `omniroute` は profile。
-- planner は未指定が既定で、config.toml の `default_model` をそのまま使う。
-  `--effort` は既定 `high` で、モデルが非対応なら外して 1 回再試行する。
-- implementer の既定は `fireworks:accounts/fireworks/models/deepseek-v4p1-flash`。
-  weave router は要求モデルを上位 tier に昇格させることがあり (banner に
-  `upgraded to a stronger tier`)、2026-12-31 は昇格先の deepseek-v4-pro が
-  上流で 404 / cooling down になって implementer が失敗し続けた。weave を
-  使いたいときは `--implementer weave:deepseek/deepseek-v4.1-flash` のように明示する。
+## `model` パラメータが無いとき
 
-## 失敗したとき
+`swarm` ツールのスキーマに `model` が無い (config 未反映や古いセッション) ときは、
+シェル版にフォールバックする:
 
-- planner が失敗すると implementer は呼ばない (exit 3)。計画ファイルも作らない。
-  `OAuth usage exhausted` や 429 なら `--planner` で別の強いモデルを指定する
-  (例: `fireworks:accounts/fireworks/models/qwen4-max`)。
-- implementer が失敗しても計画は残る (exit 4)。stderr の
-  `--from-plan <path>` で再実行する。
-- テストは `bin/scripts/jcode-plan-implement/test` (jcode をスタブに差し替える)。
+```sh
+jcode-plan-implement -C <repo> "<タスク>"
+```
+
+シェル版は headless `jcode run` を 2 回呼ぶ同じ流れの実装
+(`docs/jcode-plan-implement.md`)。ワーカーが失敗したときの再実行にも使える。
 
 ## 触るときの注意
 
-- プロンプトや引数を変えたら test も直す。
+- 既定の安価モデルを変えるときは config.toml の allowlist と手順 2 の `model` を
+  両方直す。
 - 詳細と実機確認の記録は `docs/jcode-plan-implement.md`。

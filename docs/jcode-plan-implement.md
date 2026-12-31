@@ -1,18 +1,69 @@
 # jcode plan-implement (計画 → 実装の自動化)
 
-高性能なモデルに実装計画を立てさせ、その計画を安価なモデルに実装させる流れを
-`jcode-plan-implement` の 1 コマンドにまとめたもの。実体は
-`bin/scripts/jcode-plan-implement/jcode-plan-implement`。
+高性能なモデルに実装計画を立てさせ、その計画を安価なモデルに実装させる流れ。
+入口は 2 つある。
 
-配置: `home.nix` の `home.file` (out-of-store symlink) と `home.sessionPath`、
-`fish.nix` の `fish_add_path` で `jcode-plan-implement` が PATH に入る。スキルは
-`skills/local/jcode-plan-implement` (agent-skills-nix が `~/.jcode/skills` などへ配る)。
+- **jcode の会話内**: スキル `/jcode-plan-implement <タスク>`。高性能モデルの
+  セッションが計画を立て、安価なモデルの swarm ワーカーに実装させる。jcode の
+  機能だけで完結するので普段はこちら。
+- **シェル**: `jcode-plan-implement` コマンド。headless `jcode run` を 2 回呼ぶ。
+  スクリプトや CI、会話内のフォールバック用。
 
-## 仕組み
+## jcode 内: /jcode-plan-implement
 
-jcode の headless `jcode run --json` を、別々のセッションで 2 回呼ぶ。強いモデルが
-読んだ大量のコードを安いモデルに引き継がせず、**計画のテキストだけ**を渡すのが
-狙い。
+スキルは `skills/local/jcode-plan-implement/SKILL.md`。agent-skills-nix が
+`~/.jcode/skills` などへ配る。ユーザーが高性能モデルのセッションで
+`/jcode-plan-implement <タスク>` と打つと、そのモデルが次の手順を踏む。
+
+1. 実装はせず、コードを読んで計画を立て、
+   `~/.jcode/plans/<YYYYMMDD-HHMMSS>-<repo>.md` に保存する。
+2. `swarm` ツールの `action=spawn` でワーカーを 1 つ起動する。`model` に安価な
+   モデルの route、`tasks` に計画の手順、`prompt` に計画と進め方を渡す。
+3. `action=await_members` で待ち、ワーカーの結果を確認して報告する。
+   ワーカーの最終出力は自動でコーディネーターに届く。
+
+### 前提: config.toml の swarm モデル選択
+
+`spawn` に `model` パラメータを出すには、`~/.jcode/config.toml` の `[agents]` に
+次が要る (`~/.jcode/config.toml` は jcode 自身が書き換えるので Nix 管理外)。
+
+```toml
+[agents]
+swarm_model_selection = true
+swarm_model_allowlist = [
+  "fireworks:accounts/fireworks/models/deepseek-v4p1-flash",
+  "weave:deepseek/deepseek-v4.1-flash",
+]
+```
+
+- `swarm_model_selection` は既定 `false`。`true` のときだけ、allowlist の
+  route が `spawn` の `model` の enum として出る。route は完全一致
+  (`provider:model`) で、bare なモデル名は provider 付き route を許可しない。
+- 共有デーモンは起動時にしか config を読まない。変えたら
+  `jcode --no-update server reload --force` で読み直す (走行中のターンは中断して
+  自動再開する)。
+- `agents.swarm_model` (既定 `inherit`) を設定すると、model を指定しない
+  ワーカーの既定モデルになる。影響が広いので、ここでは使わず spawn の `model`
+  で都度指定する。
+- 安価モデルの既定は `fireworks:accounts/fireworks/models/deepseek-v4p1-flash`。
+  weave router はリクエストのモデル指定を advisory として扱い、cluster
+  スコアラーの判断で上位 tier に昇格させることがある (banner に
+  `upgraded to a stronger tier`)。2026-12-31 は昇格先 `deepseek-v4-pro` が上流で
+  404 / cooling down になり、implementer のプロンプトを weave 経由で送ると
+  失敗し続けた。そのため既定は直の Fireworks にしてある。weave / omniroute は
+  rootless docker 上のコンテナなので、docker が落ちていると使えない
+  (`systemctl --user is-active docker.service weave-os.service` で確認)。
+
+### スキーマに model が無いとき
+
+config 未反映や古いセッションでは `swarm` の `model` パラメータが無い。そのときは
+シェル版にフォールバックする (`jcode-plan-implement -C <repo> "<タスク>"`)。
+
+## シェル: jcode-plan-implement
+
+実体は `bin/scripts/jcode-plan-implement/jcode-plan-implement`。`home.nix` の
+`home.file` (out-of-store symlink) と `home.sessionPath`、`fish.nix` の
+`fish_add_path` で PATH に入る。
 
 1. planner: `jcode --quiet --no-update --no-selfdev -C <git root> --tools
    read,agentgrep,webfetch,websearch run --effort high --json <prompt>` で
@@ -27,7 +78,7 @@ jcode の headless `jcode run --json` を、別々のセッションで 2 回呼
 (`--quiet --no-update --no-selfdev`) を付ける。作業ディレクトリは `-C` で
 git のトップレベルに固定する (サブディレクトリから呼んでも同じ)。
 
-## 使い方
+### 使い方
 
 ```sh
 jcode-plan-implement "認証のリトライを実装して"          # 計画 → 実装
@@ -56,7 +107,7 @@ jcode-plan-implement --from-plan ~/.jcode/plans/....md   # 既存の計画から
 `JCODE_PLAN_DIR`、`JCODE_PLAN_TIMEOUT` (planner、既定 1800 秒)、
 `JCODE_PLAN_IMPL_TIMEOUT` (implementer、既定 3600 秒)。フラグが優先。
 
-## モデルの解決
+### モデルの解決
 
 - route は `provider:model` 形式 (model は省略可)。
 - provider が `~/.jcode/config.toml` の `[providers.<name>]` に一致すれば
@@ -77,14 +128,7 @@ jcode-plan-implement --from-plan ~/.jcode/plans/....md   # 既存の計画から
 | `weave:z-ai/glm-5.3-flash` | $0.15 / $0.50 |
 | `weave:qwen/qwen3.8-flash` | $0.15 / $0.47 |
 
-weave router のカタログと単価は `docs/weave-router.md`。weave router は
-リクエストのモデル指定を advisory として扱い、cluster スコアラーの判断で上位
-tier に昇格させることがある (応答先頭の banner に `upgraded to a stronger tier`
-と出る)。2026-12-31 はこの昇格先 `deepseek-v4-pro` が上流で 404 / cooling down
-になっており、implementer のプロンプトを weave 経由で送ると失敗し続けた。その
-ため既定は直の Fireworks にしてある。weave / omniroute は rootless docker 上の
-コンテナなので、docker が落ちていると使えない
-(`systemctl --user is-active docker.service weave-os.service` で確認)。
+weave router のカタログと単価は `docs/weave-router.md`。
 
 ### planner が使えないとき
 
@@ -99,8 +143,8 @@ jcode-plan-implement --planner fireworks:accounts/fireworks/models/qwen4-max "�
 ## 失敗したとき
 
 - planner の失敗 (非 0 exit、タイムアウト、JSON でない、空の計画) では
-  implementer を呼ばず、計画ファイルも作らない。エラーは stderr に出る。
-- implementer の失敗では計画は残る。stderr に
+  implementer を呼ばず、計画ファイルも作らない (exit 3)。
+- implementer の失敗では計画は残る (exit 4)。stderr に
   `--from-plan <path>` の再実行コマンドが出る。implementer だけ別モデルに
   変えて再実行すればよい。
 - planner のプロンプトは「実装者は同じ作業ディレクトリで 1 回だけ実行される」と
@@ -127,10 +171,10 @@ jcode-plan-implement --planner fireworks:accounts/fireworks/models/qwen4-max "�
 
 ## 実機確認の記録
 
-- 2026-12-31: planner は `fireworks:accounts/fireworks/models/qwen4-max` で
-  実行 (既定の claude は OAuth usage exhausted だったため)。effort 非対応の
-  エラーを受けて effort なしで自動再試行し、計画を
-  `~/.jcode/plans/...-repo.md` に保存できた。
+- 2026-12-31: シェル版の planner は
+  `fireworks:accounts/fireworks/models/qwen4-max` で実行 (既定の claude は OAuth
+  usage exhausted だったため)。effort 非対応のエラーを受けて effort なしで自動
+  再試行し、計画を `~/.jcode/plans/...-repo.md` に保存できた。
 - 同じ日の最初の実行では、implementer に `weave:deepseek/deepseek-v4.1-flash`
   を指定したところ router の昇格先で上流 404 になった
   (`[fireworks/deepseek-v4-pro] [404]`)。次の試行では
@@ -147,3 +191,14 @@ jcode-plan-implement --planner fireworks:accounts/fireworks/models/qwen4-max "�
   `~/.jcode/skills/jcode-plan-implement/SKILL.md` が配布され、`hmcheck fresh` が
   FRESH になった。実体は out-of-store symlink なのでスクリプトの編集は switch
   なしで届く (スキルと fish.nix は switch が要る)。
+- jcode 内フロー: `~/.jcode/config.toml` の `[agents]` に
+  `swarm_model_selection = true` と allowlist を入れた状態で、headless の
+  `jcode run` にスキル本文とタスクを渡して `/jcode-plan-implement` を模擬した。
+  コーディネーター (`fireworks:accounts/fireworks/models/qwen4-max`) が計画を
+  `~/.jcode/plans/20261231-215005-repo.md` に保存し、`swarm` の `spawn` で
+  `model=fireworks:accounts/fireworks/models/deepseek-v4p1-flash` のワーカー
+  (`session_hog`) を同じリポジトリに起動した。ワーカーが `greet.sh` を改修し
+  `test.sh` (319 checks) と `mutation-test.sh` を作成、`test.sh` は
+  319 passed / 0 failed。ただしコーディネーターがグローバル指示の
+  `takt -w review` を回して 600 秒の timeout に達したので、スキルに
+  `wt` / `takt` を回さない指示を足した。

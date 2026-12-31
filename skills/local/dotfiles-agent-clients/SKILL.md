@@ -139,10 +139,15 @@ only from the `DSH_PERMISSION_MODE` environment variable in
 ## jcode の計画 → 実装フロー
 
 jcode で高性能モデルに実装計画を立てさせ、安価なモデルで実装する 2 段階の流れは
-`jcode-plan-implement` コマンドにまとめてある
-(`bin/scripts/jcode-plan-implement/`、`docs/jcode-plan-implement.md`、skill
-`jcode-plan-implement`)。planner は未指定なら jcode の `[provider] default_model`
-をそのまま使うので、既定モデルを変えると planner も変わる。implementer の既定は
-`fireworks:accounts/fireworks/models/deepseek-v4p1-flash` (weave router は 2026-12-31
-に昇格先が壊れていて implementer が失敗したので直の provider にした。weave を使う
-ときは `--implementer weave:deepseek/deepseek-v4.1-flash` のように明示する)。
+スキル `/jcode-plan-implement <タスク>` (jcode の会話内。高性能モデルが計画し、
+安価モデルの swarm ワーカーが実装する) と、シェル版 `jcode-plan-implement`
+コマンド (headless 版) がある (`docs/jcode-plan-implement.md`、skill
+`jcode-plan-implement`)。会話内のほうは `~/.jcode/config.toml` の `[agents]` に
+`swarm_model_selection = true` と `swarm_model_allowlist` (route の完全一致) が
+要る。設定したら `jcode --no-update server reload --force` で共有デーモンに
+読み直させる。シェル版の planner は未指定なら jcode の
+`[provider] default_model` をそのまま使う。implementer の既定は
+`fireworks:accounts/fireworks/models/deepseek-v4p1-flash` (weave router は
+2026-12-31 に昇格先が壊れていて implementer が失敗したので直の provider に
+した。weave を使うときは `--implementer weave:deepseek/deepseek-v4.1-flash` の
+ように明示する)。
