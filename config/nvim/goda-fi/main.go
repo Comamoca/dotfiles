@@ -1,45 +1,48 @@
 // Command goda-fi-config is coma's goda-fi.vim configuration: an ordinary Go
 // program that links the sources, filters and kinds below into one binary.
 //
-// goda-fi.vim runs the built binary (see g:goda_fi#binary, which
-// config/nvim/lua/configs/goda_fi.lua points at ~/.cache/nvim/goda-fi/).
-// Rebuild it after every change here:
+// goda-fi.vim builds this directory (its default g:goda_fi#config_dir) into
+// ~/.cache/nvim/goda-fi/goda-fi when the binary is missing or of another
+// version. Rebuild it after every change here:
 //
-//	./build.sh
+//	:call goda_fi#build()
 //
-// dpp runs the same script when it updates goda-fi.vim
-// (extAttrs.installerBuild in dpp_lazy.toml). Go is not installed on this
-// machine, so the script borrows it from nix when it is not in PATH.
+// goda-pm runs the same after it updates goda-fi.vim (hook_post_update in
+// dpp_lazy.toml), with g:goda#workspace: the goda-fi plugins installed are
+// used instead of the versions of go.mod, so no "go get -u" is needed.
+// Go comes from PATH (pkgs.go in packages/development.nix).
 //
 // Option names are ddu.vim's; extension names lose their "_" ("file_rec" is
 // "filerec", "matcher_substring" is "matchersubstring").
 package main
 
 import (
-	"github.com/Shougo/goda-fi.vim/ext/column/filename"
-	"github.com/Shougo/goda-fi.vim/ext/filter/converterhldir"
-	"github.com/Shougo/goda-fi.vim/ext/filter/matcherfiles"
-	"github.com/Shougo/goda-fi.vim/ext/filter/matcherhidden"
-	"github.com/Shougo/goda-fi.vim/ext/filter/matcherrelative"
-	"github.com/Shougo/goda-fi.vim/ext/filter/matchersubstring"
-	"github.com/Shougo/goda-fi.vim/ext/filter/sorteralpha"
-	"github.com/Shougo/goda-fi.vim/ext/filter/sortermtime"
-	kindfile "github.com/Shougo/goda-fi.vim/ext/kind/file"
-	"github.com/Shougo/goda-fi.vim/ext/kind/url"
-	"github.com/Shougo/goda-fi.vim/ext/kind/word"
-	"github.com/Shougo/goda-fi.vim/ext/source/buffer"
-	"github.com/Shougo/goda-fi.vim/ext/source/file"
-	"github.com/Shougo/goda-fi.vim/ext/source/fileexternal"
-	"github.com/Shougo/goda-fi.vim/ext/source/fileold"
-	"github.com/Shougo/goda-fi.vim/ext/source/filepoint"
-	"github.com/Shougo/goda-fi.vim/ext/source/filerec"
-	"github.com/Shougo/goda-fi.vim/ext/source/line"
-	"github.com/Shougo/goda-fi.vim/ext/source/pathhistory"
-	"github.com/Shougo/goda-fi.vim/ext/source/register"
-	"github.com/Shougo/goda-fi.vim/ext/source/rg"
+	"github.com/Shougo/goda-fi-ext/ext/column/filename"
+	"github.com/Shougo/goda-fi-ext/ext/filter/converterhldir"
+	"github.com/Shougo/goda-fi-ext/ext/filter/matcherfiles"
+	"github.com/Shougo/goda-fi-ext/ext/filter/matcherhidden"
+	"github.com/Shougo/goda-fi-ext/ext/filter/matcherrelative"
+	"github.com/Shougo/goda-fi-ext/ext/filter/matchersubstring"
+	"github.com/Shougo/goda-fi-ext/ext/filter/sorteralpha"
+	"github.com/Shougo/goda-fi-ext/ext/filter/sortermtime"
+	kindfile "github.com/Shougo/goda-fi-ext/ext/kind/file"
+	"github.com/Shougo/goda-fi-ext/ext/kind/url"
+	"github.com/Shougo/goda-fi-ext/ext/kind/word"
+	"github.com/Shougo/goda-fi-ext/ext/source/buffer"
+	"github.com/Shougo/goda-fi-ext/ext/source/file"
+	"github.com/Shougo/goda-fi-ext/ext/source/fileexternal"
+	"github.com/Shougo/goda-fi-ext/ext/source/fileold"
+	"github.com/Shougo/goda-fi-ext/ext/source/filepoint"
+	"github.com/Shougo/goda-fi-ext/ext/source/filerec"
+	"github.com/Shougo/goda-fi-ext/ext/source/line"
+	"github.com/Shougo/goda-fi-ext/ext/source/pathhistory"
+	"github.com/Shougo/goda-fi-ext/ext/source/register"
+	"github.com/Shougo/goda-fi-ext/ext/source/rg"
 	"github.com/Shougo/goda-fi.vim/fi"
-	"github.com/Shougo/goda-fi.vim/ui/ff"
-	"github.com/Shougo/goda-fi.vim/ui/filer"
+	"github.com/Shougo/goda-fi-ui-ff.vim/ui/ff"
+	"github.com/Shougo/goda-fi-ui-filer.vim/ui/filer"
+
+	"goda-fi-config/matcherkensaku"
 )
 
 func main() {
@@ -69,6 +72,8 @@ func main() {
 
 	// --- Filters ---------------------------------------------------------
 	b.AddFilter(matchersubstring.New(matchersubstring.Params{HighlightMatched: "Search"}))
+	// Migemo (romaji -> Japanese) matcher through goda-kensaku's kensaku#query().
+	b.AddFilter(matcherkensaku.New(matcherkensaku.Params{HighlightMatched: "Search"}))
 	b.AddFilter(matcherfiles.New(matcherfiles.Params{}))
 	b.AddFilter(matcherhidden.New())
 	b.AddFilter(matcherrelative.New())
@@ -101,7 +106,7 @@ func main() {
 		},
 		SourceOptions: map[string]fi.SourceOptions{
 			"_": {
-				Matchers:   []string{"matchersubstring"},
+				Matchers:   []string{"matcherkensaku"},
 				IgnoreCase: new(true),
 				SmartCase:  new(true),
 			},
@@ -125,7 +130,7 @@ func main() {
 	b.PatchLocal("files", fi.Options{
 		Sources: fi.Sources("filerec"),
 		SourceOptions: map[string]fi.SourceOptions{
-			"filerec": {Matchers: []string{"matchersubstring"}},
+			"filerec": {Matchers: []string{"matcherkensaku"}},
 		},
 	})
 	b.PatchLocal("gitfiles", fi.Options{

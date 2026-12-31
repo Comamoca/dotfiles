@@ -16,6 +16,8 @@ with pkgs;
   bun
   uv
   vite-plus
+  # goda.vim (goda-pm / goda-fi) が Neovim 内から go build する
+  go
 
   # Languages
   vlang

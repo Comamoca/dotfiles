@@ -409,7 +409,9 @@ repo = 'liquidz/dps-parinfer'
 on_ft = ["lisp", "racket", "clojure", "scheme"]
 
 [[plugins]]
-repo = "hadronized/hop.nvim"
+# hadronized/hop.nvim は削除済み (clone すると GitHub が認証を要求する)。
+# 後継のフォーク。require('hop') の API は同じ。
+repo = "smoka7/hop.nvim"
 on_event = ['BufRead', 'CursorHold']
 lua_source = '''
 local hop = require('hop')
@@ -1111,19 +1113,26 @@ on_event = ['BufRead', 'CursorHold']
 hook_add = '''
 '''
 
-[[plugins]]
-repo = "https://github.com/Shougo/goda.vim"
-on_event = ['BufRead', 'CursorHold']
+# goda.vim は goda-pm が state を作るのにも使うので dpp.toml で常時読み込む
+# (ここに遅延版を書くと名前が同じなので後勝ちで上書きされる)。
 
 [[plugins]]
 repo = "https://github.com/Shougo/goda-fi.vim"
 on_event = ['BufRead', 'CursorHold']
 # goda-fi のバイナリは設定 (config/nvim/goda-fi) の Go モジュールから作る。
-# プラグインの更新時にこのビルドを走らせ、手で home-manager switch を
-# 回さなくても設定の変更が反映されるようにする。
-# installerBuild はプラグインの runtimepath から実行されるので、
-# 設定側のスクリプトは $HOME からの絶対パスで指定する。
-extAttrs = { installerBuild = "bash $HOME/.config/nvim/goda-fi/build.sh" }
+# バイナリが無いか古ければ goda.vim が起動時に自動でビルドする。
+# goda_fi#build() は goda-pm が設定する g:goda#workspace (インストール済みの
+# goda-fi 系プラグイン) でビルドするので、更新後に go get -u は要らない。
+# main.go を変えたら :call goda_fi#build() を手で叩く。
+hook_post_update = 'call goda_fi#build()'
 lua_source = '''
 require("configs/goda_fi")
 '''
+
+[[plugins]]
+repo = "https://github.com/Shougo/goda-fi-ui-ff.vim"
+on_source = 'goda-fi.vim'
+
+[[plugins]]
+repo = "https://github.com/Shougo/goda-fi-ui-filer.vim"
+on_source = 'goda-fi.vim'

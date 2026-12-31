@@ -1,5 +1,4 @@
--- goda-fi.vim の設定。ddu.vim の設定 (ddu.lua) を段階的に置き換えるため、
--- 同じ UI 名・同じキーマップで揃えてある。
+-- goda-fi.vim の設定 (ddu.vim から移行済み。キーマップは旧 ddu.lua と同じ)。
 --
 -- オプションの大半 (UI のレイアウト、matcher、kind の既定アクション、
 -- セッション名と source の対応) は Go 側の config/nvim/goda-fi/main.go が
@@ -8,12 +7,11 @@
 local keymap = vim.keymap.set
 local keymap_opt = { buffer = true, silent = true }
 
--- バイナリは dpp が config/nvim/goda-fi/build.sh でビルドしたものを使う
--- (Home Manager は経由しない)。ビルドはプラグインの更新時に走るので、
--- 設定を変えたあとは :DppUpdate か、build.sh を直接叩けば反映される。
--- g.goda_fi#binary に届かない場合は goda-fi.vim 側の既定
--- (~/.cache/nvim/goda-fi/goda-fi) と同じ場所を指す。
-vim.g["goda_fi#binary"] = vim.fn.expand("~/.cache/nvim/goda-fi/goda-fi")
+-- バイナリは goda-fi.vim の既定 (~/.cache/nvim/goda-fi/goda-fi) に、
+-- 既定の設定ディレクトリ (~/.config/nvim/goda-fi) から goda.vim がビルドする。
+-- g:goda_fi#binary を設定すると自動ビルドが止まるので設定しない。
+-- main.go を変えたら :call goda_fi#build()。プラグイン更新時は
+-- dpp_lazy.toml の hook_post_update が同じことをする。
 
 vim.fn["goda_fi#custom#patch_global"]({
   -- sources はここで指定しない。Go 側 (fi/plugin.go の engine.options) は

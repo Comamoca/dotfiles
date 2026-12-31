@@ -2,45 +2,62 @@ if vim.loader then
   vim.loader.enable()
 end
 
--- start prelude
-local dpp_src = "$HOME/.cache/dpp/repos/github.com/Shougo/dpp.vim"
-vim.opt.runtimepath:prepend(dpp_src)
+-- start prelude: goda-pm.vim (dpp.vim の後継。設定は ~/.config/nvim/goda-pm の Go)
+local goda_pm_base = vim.fn.expand("~/.cache/goda-pm")
 
-local dpp = require("dpp")
+-- goda-pm の git protocol と同じ場所に置く (TOML にも書いてあるので
+-- 以後はほかのプラグインと一緒に更新される)。無ければ clone する。
+local function goda_pm_init_plugin(repo)
+  local dir = goda_pm_base .. "/repos/github.com/" .. repo
+  if vim.fn.isdirectory(dir) == 0 then
+    vim.fn.system({ "git", "clone", "--depth", "1", "https://github.com/" .. repo, dir })
+    if vim.v.shell_error ~= 0 then
+      error("goda-pm: failed to clone " .. repo)
+    end
+  end
+  vim.opt.runtimepath:prepend(dir)
+end
+
+goda_pm_init_plugin("Shougo/goda-pm.vim")
+
+local goda_pm = require("goda_pm")
 -- end prelude
 
-local dppBase = "~/.cache/dpp"
-local dpp_config = "~/.config/nvim/dpp.ts"
-local denops_src = "~/.cache/dpp/repos/github.com/vim-denops/denops.vim"
-
-local ext_toml = "$HOME/.cache/dpp/repos/github.com/Shougo/dpp-ext-toml"
-local ext_lazy = "$HOME/.cache/dpp/repos/github.com/Shougo/dpp-ext-lazy"
-local ext_installer = "$HOME/.cache/dpp/repos/github.com/Shougo/dpp-ext-installer"
-local ext_git = "$HOME/.cache/dpp/repos/github.com/Shougo/dpp-protocol-git"
-
-vim.opt.runtimepath:append(ext_toml)
-vim.opt.runtimepath:append(ext_lazy)
-vim.opt.runtimepath:append(ext_installer)
-vim.opt.runtimepath:append(ext_git)
-vim.opt.runtimepath:prepend(denops_src)
+-- TOML と goda-pm/ は $BASE_DIR からの相対で書いている。
+vim.env.BASE_DIR = vim.fn.stdpath("config")
 
 vim.opt.runtimepath:prepend("/home/coma/.ghq/github.com/Comamoca/goda-hello")
 vim.opt.runtimepath:prepend("/home/coma/.ghq/github.com/Comamoca/goda-kensaku")
 
-if dpp.load_state(dppBase) then
-  vim.api.nvim_create_autocmd("User", {
-    pattern = "DenopsReady",
+if goda_pm.load_state(goda_pm_base) then
+  -- state が無い (古い) ときは、作るのに goda.vim と goda-pm-ext-lazy.vim が要る。
+  goda_pm_init_plugin("Shougo/goda.vim")
+  goda_pm_init_plugin("Shougo/goda-pm-ext-lazy.vim")
+
+  vim.api.nvim_create_autocmd("VimEnter", {
+    once = true,
     callback = function()
-      vim.notify("dpp: Rebuilding plugin state cache...", vim.log.levels.INFO)
-      dpp.make_state(dppBase, dpp_config)
+      vim.notify("goda-pm: Rebuilding plugin state cache...", vim.log.levels.INFO)
+      goda_pm.make_state(goda_pm_base)
     end,
   })
 end
 
 vim.api.nvim_create_autocmd("User", {
-  pattern = "Dpp:makeStatePost",
+  pattern = "GodaPm:makeStatePost",
   callback = function()
-    vim.notify("dpp make_state() is done")
+    vim.notify("goda-pm make_state() is done; restart Neovim")
+  end,
+})
+
+-- TOML / hooks / goda-pm の Go 設定を保存したら state を作り直す。
+vim.api.nvim_create_autocmd("BufWritePost", {
+  pattern = { "*.toml", "*.go", "go.mod" },
+  callback = function()
+    local ok, changed = pcall(goda_pm.check_files, goda_pm_base)
+    if ok and not vim.tbl_isempty(changed) then
+      goda_pm.make_state(goda_pm_base)
+    end
   end,
 })
 
@@ -84,10 +101,10 @@ vim.api.nvim_create_autocmd("BufRead", {
 vim.cmd("filetype indent plugin on")
 vim.cmd("syntax on")
 
-vim.api.nvim_create_user_command("DppInstall", "call dpp#async_ext_action('installer', 'install')", { nargs = 0 })
-vim.api.nvim_create_user_command("DppUpdate", "call dpp#async_ext_action('installer', 'update')", { nargs = 0 })
-vim.api.nvim_create_user_command("DppMakestate", function(val)
-  dpp.make_state(dppBase, dpp_config)
+vim.api.nvim_create_user_command("GodaPmInstall", "call goda_pm#async_ext_action('installer', 'install')", { nargs = 0 })
+vim.api.nvim_create_user_command("GodaPmUpdate", "call goda_pm#async_ext_action('installer', 'update')", { nargs = 0 })
+vim.api.nvim_create_user_command("GodaPmMakeState", function()
+  goda_pm.make_state(goda_pm_base)
 end, { nargs = 0 })
 
 -- Install treesitter parsers with new API
@@ -101,12 +118,6 @@ end, {
   nargs = "*",
   desc = "Install treesitter parsers",
 })
-
-vim.api.nvim_create_user_command("Ddu", function(args)
-  local subcmd = args.args
-  print(subcmd)
-  vim.fn["ddu#start"]({ sources = { { name = subcmd } } })
-end, { nargs = 1 })
 
 vim.api.nvim_create_autocmd({ "BufRead", "CursorHold", "InsertEnter" }, {
   callback = function()
@@ -186,3 +197,17 @@ if vim.g.neovide then
     vim.api.nvim_set_hl(0, group, { bg = bg })
   end
 end
+
+
+vim.keymap.set('n', '/', function()
+  local input = vim.fn.input('/')
+  if input == '' then
+    return ''
+  end
+  local pattern = vim.fn['kensaku#query'](input)
+  -- 起動していないときは '' が返るので、入力をそのまま検索する
+  if pattern == '' then
+    pattern = input
+  end
+  return '/' .. pattern .. '\r'
+end, { expr = true, replace_keycodes = false, desc = 'kensaku search' })

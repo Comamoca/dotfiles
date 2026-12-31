@@ -7,24 +7,16 @@ let g:denops#deno = exepath("deno")
 [[plugins]]
 repo = "nvim-lua/plenary.nvim"
 
-# dpp.vim
+# goda-pm.vim (dpp.vim の後継)。init.lua が runtimepath に足すので rtp は空。
+# 更新したら設定 (goda-pm/) のバイナリを作り直す。
 [[plugins]]
-repo = "Shougo/dpp.vim"
+repo = "Shougo/goda-pm.vim"
+rtp = ''
+hook_post_update = 'call goda_pm#build()'
 
+# 遅延読み込み (dpp-ext-lazy 相当)。Vim script を持つので常に runtimepath に載せる。
 [[plugins]]
-repo = "Shougo/dpp-ext-local"
-
-[[plugins]]
-repo = "Shougo/dpp-ext-toml"
-
-[[plugins]]
-repo = "Shougo/dpp-ext-lazy"
-
-[[plugins]]
-repo = "Shougo/dpp-ext-installer"
-
-[[plugins]]
-repo = "Shougo/dpp-protocol-git"
+repo = "Shougo/goda-pm-ext-lazy.vim"
 
 [[plugins]]
 repo = "https://github.com/folke/snacks.nvim"

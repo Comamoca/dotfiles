@@ -19,9 +19,15 @@ require("mason").setup()
 """
 
 # ensure_installed は lua/configs/lsp.lua で設定しているサーバと揃える
+# mason.setup() の後に setup する必要がある (逆だと「mason.nvim has not been
+# set up」と、レジストリが空なので全サーバが「not a valid entry」になる)。
+# goda-pm は同時に読んだプラグインの hook_source を depends で並べ替えて呼ぶ
+# (goda_pm#util#_tsort) ので、depends で mason.nvim を先にする。
+# on_post_source は mason.nvim の読み込みに合わせて読むためのトリガー。
 [[plugins]]
 repo = 'williamboman/mason-lspconfig.nvim'
-on_source = 'mason.nvim'
+depends = 'mason.nvim'
+on_post_source = 'mason.nvim'
 lua_source = """
 require("mason-lspconfig").setup({
   ensure_installed = { "astro", "ts_ls", "denols" },
