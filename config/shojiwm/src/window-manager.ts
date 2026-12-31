@@ -267,7 +267,13 @@ function isWindowTileable(window: WaylandWindow, peek = false): boolean {
   if (override !== undefined) {
     return !override;
   }
-  return !matchesFloatingRule(window, peek);
+  // 一度規則に当たった窓はフローティングのままにする (niri の open-floating は
+  // 開いたときだけ効く)。あとで題名が変わってもタイルに戻らない。
+  if (matchesFloatingRule(window, peek)) {
+    floatingOverrideById.set(window.id, true);
+    return false;
+  }
+  return true;
 }
 // Fractional-scale rounding can leave a tile a hair past the screen edge;
 // overflow at or below this is "fully visible" for the focus-key pan step.
@@ -2123,10 +2129,51 @@ export class HybridWindowManager {
 
   /** move-column-to-workspace-up / -down。 */
   public moveFocusedColumnToWorkspace(direction: -1 | 1) {
+    // dotfiles: 一番上のワークスペースで上へ移すときは、上に新しい
+    // ワークスペースを足してそこへ移す (下へは ensureWorkspace が足す)。
+    if (direction < 0) {
+      this.syncWorkspaces();
+      const from = this.focusedWorkspace();
+      const window = from?.focusedWindow();
+      if (from && window && from.index === 1) {
+        const members =
+          from.isTiled && from.shouldTile(window)
+            ? from.columnMembersOf(window)
+            : [window];
+        // 移す窓しか無いなら、上に足しても空のワークスペースが下に残るだけ。
+        if (from.windowCount() <= members.length) {
+          return;
+        }
+        this.insertWorkspaceAbove(from.monitor, 1);
+      }
+    }
     this.moveFocusedColumnTo((from) => ({
       monitor: from.monitor,
       index: Math.max(1, from.index + direction),
     }));
+  }
+
+  /**
+   * `monitor` の `index` 以降のワークスペースを 1 つずつ下へずらし、`index` を
+   * 空ける (次に ensureWorkspace した時点で新しいワークスペースになる)。
+   * 表示中のワークスペースはずれた先でも表示中のまま。
+   */
+  private insertWorkspaceAbove(monitor: string, index: number) {
+    const shifted = Array.from(this.workspaces.values())
+      .filter((workspace) => workspace.monitor === monitor && workspace.index >= index)
+      .sort((a, b) => b.index - a.index);
+    for (const workspace of shifted) {
+      this.workspaces.delete(workspaceKey(monitor, workspace.index));
+    }
+    for (const workspace of shifted) {
+      const next = workspace.index + 1;
+      this.workspaces.set(workspaceKey(monitor, next), workspace);
+      workspace.moveToMonitor(monitor, next);
+    }
+    const active = this.activeWorkspaceByMonitor.get(monitor) ?? 1;
+    if (active >= index) {
+      this.activeWorkspaceByMonitor.set(monitor, active + 1);
+    }
   }
 
   /** move-column-to-monitor-left / -right / -up / -down。 */
@@ -2139,35 +2186,54 @@ export class HybridWindowManager {
     });
   }
 
-  /** 指定した窓を、いまのモニタの表示中のワークスペースへ移す (scratchpad 用)。 */
-  public moveWindowToCurrentWorkspace(window: WaylandWindow) {
+  /**
+   * scratchpad (Mod+T / Mod+O) の呼び出し。フォーカスのあるワークスペースへ
+   * 移し、最小化していれば戻し、フローティングにして画面内に収め、
+   * 一番前に出してフォーカスする。
+   */
+  public summonWindow(window: WaylandWindow) {
     withManagedWindowOnlySSDRebuildSuppressed(() => {
       this.syncWorkspaces();
-      const fromWorkspace = this.findWorkspaceForWindow(window);
-      const target = this.workspaceForMonitor(this.getCurrentMonitorName());
-      if (!fromWorkspace || !target || fromWorkspace === target) {
+      const target = this.focusedWorkspace();
+      let workspace = this.findWorkspaceForWindow(window);
+      if (!target || !workspace) {
         return;
       }
-      const taken = fromWorkspace.takeWindowForMove(window);
-      if (!taken) {
-        return;
+      if (workspace !== target) {
+        const taken = workspace.takeWindowForMove(window);
+        if (!taken) {
+          return;
+        }
+        delete taken.snapshot.column;
+        target.addMovedWindow(window, taken.snapshot);
+        workspace.applyLayout();
+        this.applyWorkspaceStackPolicy(workspace);
+        workspace = target;
       }
-      delete taken.snapshot.column;
-      target.addMovedWindow(window, taken.snapshot);
-      fromWorkspace.applyLayout();
+      if (window.state[WINDOW_STATE_MINIMIZED]()) {
+        this.onWindowMinimizeRequest({
+          window,
+          minimized: false,
+          source: "api",
+          timestamp: Date.now(),
+        });
+      }
+      // タイルに入っていたら (規則に当たらない題名など) フローティングにする。
+      if (target.shouldTile(window)) {
+        floatingOverrideById.set(window.id, true);
+        this.tileabilityByWindowId.set(window.id, false);
+        target.reclassifyWindow(window, true);
+      }
+      target.keepFloatingWindowOnScreen(window);
       target.applyLayout();
-      this.applyWorkspaceStackPolicy(fromWorkspace);
+      if (this.windowStack.has(window)) {
+        this.windowStack.raise(window);
+      }
       this.applyWorkspaceStackPolicy(target);
+      window.focus();
       this.syncWorkspaceVisibility();
       this.workspaceChangeBroadcaster?.();
     });
-  }
-
-  /** 表示中のワークスペースにある窓か。 */
-  public isWindowOnCurrentWorkspace(window: WaylandWindow): boolean {
-    const workspace = this.findWorkspaceForWindow(window);
-    return workspace !== undefined && workspace.isActive() &&
-      workspace.monitor === this.getCurrentMonitorName();
   }
 
   /** move-workspace-up / -down: 表示中のワークスペースを隣と入れ替える。 */
@@ -6078,6 +6144,42 @@ export class Workspace {
       return this.scrollOffset;
     }
     return Math.round(this.scrollOffset * scale) / scale;
+  }
+
+  /**
+   * dotfiles: フローティングの窓を今の画面内に置く (scratchpad の呼び出し用)。
+   * タイルのワークスペースのフローティング窓はタイルと一緒にスクロールするので、
+   * スクロールした後だと画面の外にいることがある。画面と重なっていなければ
+   * 中央へ、はみ出していれば画面内へ寄せる。
+   */
+  public keepFloatingWindowOnScreen(window: WaylandWindow) {
+    if (!this.hasWindow(window) || (this.isTiled && this.shouldTile(window))) {
+      return;
+    }
+    const viewport = this.tileViewportRect();
+    const current = window.state[WINDOW_STATE_RECT]();
+    const vx = read(viewport.x);
+    const vy = read(viewport.y);
+    const vw = read(viewport.width);
+    const vh = read(viewport.height);
+    const width = Math.min(read(current.width), vw);
+    const height = Math.min(read(current.height), vh);
+    const overlaps =
+      read(current.x) < vx + vw &&
+      read(current.x) + width > vx &&
+      read(current.y) < vy + vh &&
+      read(current.y) + height > vy;
+    const rect = overlaps
+      ? this.clampRectToViewport({ x: read(current.x), y: read(current.y), width, height })
+      : {
+          x: Math.round(vx + (vw - width) / 2),
+          y: Math.round(vy + (vh - height) / 2),
+          width,
+          height,
+        };
+    this.syncFloatingWindowRect(window, rect);
+    stopRectAnimation(window, WINDOW_STATE_RECT);
+    window.state[WINDOW_STATE_RECT].set(rect);
   }
 
   private clampRectToViewport(rect: ManagedWindowRect): ManagedWindowRect {
