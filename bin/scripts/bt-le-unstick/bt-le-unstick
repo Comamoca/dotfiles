@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# BLE の接続処理が固着したら検知して解く (bt-le-unstick.service から常駐で動く)。
+#
+# Intel AX201 は、HHKB への接続を指示したのに、近くで発信している別の BLE 機器
+# (WH-1000XM5 の LE 側) につなぐことがある。カーネルは指示した相手の hci_conn を
+# BT_CONNECT のまま残し、残っている間は受動スキャンを始めないので、HHKB は何度
+# キーを押しても自動接続されない (Linux 6.18.60 で確認。6.18.71 も同じ処理)。
+# 保留だけを取り消せばスキャンが再開する。誤ってつながった側は切らない
+# (切ると再び発信を始め、次の誤接続の元になる)。
+set -uo pipefail
+
+interval=2       # 確認の間隔 (秒)
+wrong_polls=5    # 未ペアリング機器とつながっているとき: 約 10 秒
+plain_polls=30   # それ以外: 約 60 秒 (通常の接続試行は 40 秒で終わる)
+max_cancels=2    # これだけ取り消しても残るなら電源を入れ直す
+max_polls=${BT_UNSTICK_MAX_POLLS:-0} # テスト用。0 は無限
+
+connecting=5 # hci_conn の BT_CONNECT
+declare -A streak=() cancels=()
+
+info() { bluetoothctl info "$1" 2>/dev/null; }
+paired() { info "$1" | grep -q 'Paired: yes'; }
+
+release() {
+  local addr=$1 type=2
+  if ((${cancels[$addr]:-0} >= max_cancels)); then
+    echo "$addr の接続待ちが取り消せないため、アダプタの電源を入れ直す"
+    bluetoothctl power off
+    bluetoothctl power on
+    cancels[$addr]=0
+    return
+  fi
+  info "$addr" | grep -q '(public)' && type=1
+  echo "$addr の接続待ちが固着しているため取り消す"
+  btmgmt disconnect -t "$type" "$addr" </dev/null
+  cancels[$addr]=$((${cancels[$addr]:-0} + 1))
+}
+
+check() {
+  local pending=() others=() wrong=0 link addr state limit
+  while read -r link addr state; do
+    [ "$link" = LE ] || continue
+    if [ "$state" = "$connecting" ]; then pending+=("$addr"); else others+=("$addr"); fi
+  done < <(hcitool con | awk '$1 == "<" || $1 == ">" { print $2, $3, $7 }')
+
+  for addr in "${!streak[@]}"; do
+    [[ " ${pending[*]} " == *" $addr "* ]] || unset "streak[$addr]" "cancels[$addr]"
+  done
+  ((${#pending[@]})) || return 0
+
+  for addr in "${others[@]}"; do paired "$addr" || wrong=1; done
+  limit=$plain_polls
+  ((wrong)) && limit=$wrong_polls
+
+  for addr in "${pending[@]}"; do
+    streak[$addr]=$((${streak[$addr]:-0} + 1))
+    if ((streak[$addr] >= limit)) && paired "$addr"; then
+      streak[$addr]=0
+      release "$addr"
+    fi
+  done
+}
+
+for ((poll = 1; max_polls == 0 || poll <= max_polls; poll++)); do
+  check
+  sleep "$interval"
+done

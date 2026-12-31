@@ -600,6 +600,25 @@ in
     '';
   };
 
+  # 別の BLE 機器への誤接続で HHKB の自動接続が止まったときに解く。
+  # 原因と対処の詳細はスクリプト冒頭のコメントを参照。
+  # テスト: bin/scripts/bt-le-unstick/test
+  systemd.services.bt-le-unstick = {
+    description = "Release stuck Bluetooth LE connection attempts";
+    after = [ "bluetooth.service" ];
+    wantedBy = [ "multi-user.target" ];
+    path = [
+      pkgs.bluez
+      pkgs.gawk
+      pkgs.gnugrep
+    ];
+    serviceConfig = {
+      ExecStart = "${pkgs.bash}/bin/bash ${./bin/scripts/bt-le-unstick/bt-le-unstick}";
+      Restart = "always";
+      RestartSec = 5;
+    };
+  };
+
   services.blueman.enable = true;
 
   # Enable sound with pipewire.

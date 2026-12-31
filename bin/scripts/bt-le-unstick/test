@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# bt-le-unstick のテスト。bluez のコマンドは PATH 先頭の偽物に差し替える。
+# 使い方: bin/scripts/bt-le-unstick/test [対象スクリプト]
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+target=${1:-$here/bt-le-unstick}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/bin"
+
+KB=E9:DA:09:03:51:85 # ペアリング済みのキーボード (random アドレス)
+HP=7A:62:40:EA:63:BC # 未ペアリングで誤ってつながるヘッドホン
+MS=11:22:33:44:55:66 # ペアリング済みの別の BLE 機器 (public アドレス)
+
+# hcitool は呼ばれるたびに台本 (frames/1, 2, ...) を 1 枚ずつ返す。
+cat >"$tmp/bin/hcitool" <<'S'
+#!/usr/bin/env bash
+n=$(($(cat "$T/n" 2>/dev/null || echo 0) + 1)); echo "$n" >"$T/n"
+echo "Connections:"; cat "$T/frames/$n" 2>/dev/null
+S
+cat >"$tmp/bin/bluetoothctl" <<'S'
+#!/usr/bin/env bash
+if [ "$1" = info ]; then
+  case $2 in
+  E9:*) printf 'Device %s (random)\n\tPaired: yes\n' "$2" ;;
+  11:*) printf 'Device %s (public)\n\tPaired: yes\n' "$2" ;;
+  *) printf 'Device %s (random)\n\tPaired: no\n' "$2" ;;
+  esac
+else echo "$(cat "$T/n") bluetoothctl $*" >>"$T/calls"; fi
+S
+cat >"$tmp/bin/btmgmt" <<'S'
+#!/usr/bin/env bash
+echo "$(cat "$T/n") btmgmt $*" >>"$T/calls"
+S
+printf '#!/usr/bin/env bash\n' >"$tmp/bin/sleep"
+chmod +x "$tmp/bin/"*
+
+pend() { printf '\t< LE %s handle 3840 state 5 lm CENTRAL \n' "$1"; }
+up() { printf '\t< LE %s handle 3585 state 1 lm CENTRAL \n' "$1"; }
+reset() { rm -rf "$tmp/frames" "$tmp/n" "$tmp/calls"; mkdir "$tmp/frames"; : >"$tmp/calls"; f=0; }
+# add <回数> <内容>
+add() { for ((k = 0; k < $1; k++)); do f=$((f + 1)); printf '%s\n' "$2" >"$tmp/frames/$f"; done; }
+run() { T=$tmp PATH="$tmp/bin:$PATH" BT_UNSTICK_MAX_POLLS=$f bash "$target" >/dev/null 2>&1; }
+fails=0
+expect() { # expect <名前> <期待する呼び出し>
+  run
+  local got; got=$(cat "$tmp/calls")
+  if [ "$got" = "$2" ]; then echo "ok   $1"; else
+    echo "FAIL $1"; echo "  want: ${2//$'\n'/ | }"; echo "  got:  ${got//$'\n'/ | }"; fails=$((fails + 1)); fi
+}
+WRONG="$(pend $KB)"$'\n'"$(up $HP)"
+
+reset; add 5 "$WRONG"
+expect "誤接続と同時の保留は 5 回目で取り消す" "5 btmgmt disconnect -t 2 $KB"
+reset; add 4 "$WRONG"; add 4 "$(up $KB)"
+expect "4 回以内に解消すれば何もしない" ""
+reset; add 4 "$WRONG"; add 1 "$(up $HP)"; add 4 "$WRONG"
+expect "保留が途切れたら数え直す" ""
+reset; add 29 "$(pend $KB)"
+expect "誤接続が無ければ 29 回までは待つ" ""
+reset; add 30 "$(pend $KB)"
+expect "誤接続が無くても 30 回続けば取り消す" "30 btmgmt disconnect -t 2 $KB"
+reset; add 10 "$(pend $KB)"$'\n'"$(up $MS)"
+expect "ペアリング済み機器の接続は誤接続とみなさない" ""
+reset; add 5 "$(pend $MS)"$'\n'"$(up $HP)"
+expect "public アドレスは type 1 で取り消す" "5 btmgmt disconnect -t 1 $MS"
+reset; add 40 "$(pend $HP)"
+expect "未ペアリング機器の保留には触らない" ""
+reset; add 15 "$WRONG"
+expect "2 回取り消しても残れば電源を入れ直す" "5 btmgmt disconnect -t 2 $KB
+10 btmgmt disconnect -t 2 $KB
+15 bluetoothctl power off
+15 bluetoothctl power on"
+reset; add 5 "$WRONG"; add 1 "$(up $HP)"; add 10 "$WRONG"
+expect "一度解ければ取り消し回数を数え直す" "5 btmgmt disconnect -t 2 $KB
+11 btmgmt disconnect -t 2 $KB
+16 btmgmt disconnect -t 2 $KB"
+reset; add 40 "$(printf '\t< ACL %s handle 256 state 5 lm CENTRAL ' $MS)"
+expect "BR/EDR の保留には触らない" ""
+
+# 性質: 乱数の台本でも、最初の操作は「保留が 5 回連続した回」にだけ起き、
+# 5 回連続が無ければ何も起きない。
+RANDOM=${SEED:-4242}
+bad=0
+for ((t = 0; t < 40; t++)); do
+  reset; streak=0; first=
+  for ((i = 1; i <= 14; i++)); do
+    if ((RANDOM % 5)); then add 1 "$WRONG"; streak=$((streak + 1)); else add 1 "$(up $HP)"; streak=0; fi
+    [ "$streak" = 5 ] && [ -z "$first" ] && first=$i
+  done
+  run; got=$(head -1 "$tmp/calls" | cut -d' ' -f1)
+  [ "$got" = "$first" ] || { bad=1; echo "  反例 t=$t want=$first got=$got"; }
+done
+if [ $bad = 0 ]; then echo "ok   性質: 5 回連続したときだけ動く"; else echo "FAIL 性質"; fails=$((fails + 1)); fi
+echo "失敗: $fails"; [ "$fails" = 0 ]
