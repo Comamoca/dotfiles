@@ -2217,7 +2217,19 @@ the major mode hooks, where overlays are useless."
 
 (leaf richmd-mode
   :commands richmd-mode
-  :hook ((markdown-mode-hook markdown-ts-mode-hook) . my/richmd-mode-maybe))
+  :hook ((markdown-mode-hook markdown-ts-mode-hook) . my/richmd-mode-maybe)
+  :custom-face
+  ;; 既定の倍率 (h1 2.0 / h2 1.5 / h3 1.25、罫線行 1.6) は大きすぎるので抑える。
+  ;; :custom-face は spec を丸ごと置き換えるため、height 以外は既定値を書き写す。
+  (richmd-mode-heading-1-face
+   . '((t :inherit (variable-pitch outline-1) :height 1.4 :weight bold)))
+  (richmd-mode-heading-2-face
+   . '((t :inherit (variable-pitch outline-2) :height 1.25 :weight bold)))
+  (richmd-mode-heading-3-face
+   . '((t :inherit (variable-pitch outline-3) :height 1.1 :weight bold)))
+  (richmd-mode-heading-rule-face
+   . '((((background light)) :overline "#d1d9e0" :height 1.2)
+       (((background dark)) :overline "#3d444d" :height 1.2))))
 
 ;; leaf の :hook がパッケージロード済み時に確実に効かないため直接登録する。
 ;; markdown-ts-mode は markdown-mode から派生していないため両方に登録する。
