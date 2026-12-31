@@ -65,8 +65,49 @@ let
       refresh_token_env = "SPOTIFY_REFRESH_TOKEN";
       control.max_volume = 60;
     };
-    sources = [ { type = "spotify"; } ];
+    sources = [
+        { type = "spotify"; }
+        {
+          type = "remo";
+          token_env = "REMO_TOKEN";
+          hot_above = 28;
+          cold_below = 20;
+        }
+        {
+          type = "tweets";
+          path = "/var/lib/angelic-angel/tweets.jsonl";
+          handles = [ "Comamoca_" ];
+        }
+      ];
   });
+
+  # glanty-watch が起きた回 (新着あり、または未完了タスクの続き) のプロンプトに足す常設指示。
+  # GLANTY_WATCH_BRIEF で渡す。以前は workspace に手で置いた watch-triage
+  # (ユーザータイマー + tools/watch の tick/task/run-guard) が同じ役をしていたが、
+  # 新着が無い回もモデルを起こしていた。いまは新着の判定・既読・タスク台帳
+  # (watch/tasks.json, watch_task_* ツール) を glanty 本体が持つので、ここには
+  # 作業の進め方と禁止事項だけを書く。
+  glantyWatchBrief = pkgs.writeText "glanty-watch-brief.md" ''
+    作業の決め方:
+    - 新着のうち、実際に手を動かす価値があるものだけをタスクにする。雑談・感想・相槌・「〜きた」「〜だなぁ」「草」は作業にしない。迷ったら作らない。作業を作るための作業をしない。
+    - タスクは watch_task_add で作る (1回につき最大1件、同じネタから2件目は作らない)。kind は research / reply / remind / check / note / build。title は動詞で書く。from には元の観測の id を入れる。
+    - 作ったらその場で作業する。道具で自分で確かめる (URL を引く、ファイルを見る、計算する)。推測で書かない。
+    - 終わったら watch_task_done に、やったことと分かったこと (作った物のパス) を書く。終わらなければ watch_task_progress に「着手。次は〜」を残して次の回に続ける。続きの回では、プロンプトに出る未完了タスクの先頭から進める。
+    - tools/watch の tick / task / run-guard は旧方式なので使わない (新着の判定とタスク台帳は watcher 本体が持っている)。
+
+    リサーチと POC:
+    - 調べ物は curl で一次情報を取る。記事の要約だけで済ませず、ソースや実ファイルを見る。
+    - 手を動かして確かめられるものは POC にする。成果物は /workspace/poc/<名前>/ に置き、走らせ方を /workspace/notes/ に1枚書く。
+    - POC は必ず隔離した部屋で走らせる: cd /workspace && ./tools/watch/sandbox --mem 384 --cpu 240 --in 入力 --out 出力 -- コマンド
+      - 中はホストの / が見えず、ネットも切れている。/nix/store は read-only で差し込まれる。/work が唯一の書き込み先。
+      - この環境のメモリは実測 937MB。--mem は 256〜480 に抑え、重い処理を同時に2つ走らせない。
+    - 走らせた結果は必ず自分で読む。rc だけで判断せず、ログの本文を見る。
+    - /workspace/temporary/ と /tmp は他の実行と共有で、途中で消されることがある。作業場は poc/<名前>/room のように自分の名前で作り、1回の実行の中で組み立てから検算まで終わらせる。
+
+    禁止: 返信の送信、投稿、削除、外部サービスへの書き込み。下書きまでで止める。
+
+    報告: 作業をした回だけ、何をしたか1〜3行で書く。しなかった回は NOTHING とだけ返す。報告の文は口調ゲート printf '%s' "文" > /tmp/g.txt && /workspace/tools/jev/gate-flow /tmp/g.txt に通してから出す。口調は篠澤広 (落ち着いた中性的な語尾)。事務的な「です・ます」調にしない。
+  '';
 in
 {
   nixpkgs.hostPlatform = "aarch64-linux";
@@ -328,6 +369,41 @@ in
     restartUnits = [ "glanty-telegram.service" "glanty-sandbox-prepare.service" ];
   };
 
+  # glanty-agent が使う LLM プロバイダー。上から順に試し、2 番目以降は予備
+  # (前のプロバイダーが接続不能・429・5xx のときだけ使う)。秘密は書かず、キーの
+  # 置き場所 (環境変数名かファイル) だけを持つので /etc に置いてよい。
+  # 固定パスにしているのは、glanty-telegram が登録する定期タスクのユニットに
+  # GLANTY_PROVIDERS_CONFIG がそのまま書き込まれるため (store パスだと古いまま残る)。
+  # 先頭のモデルは OPENAI_MODEL があればそれで置き換わる (Telegram は kimi を使う)。
+  environment.etc."glanty/providers.json".text = builtins.toJSON {
+    providers = [
+      {
+        name = "opencode-go";
+        base_url = "https://opencode.ai/zen/go/v1";
+        model = "deepseek-v4.1-flash";
+        api_key_env = "OPENAI_API_KEY";
+      }
+      {
+        # Ollama Cloud を直接叩く。キーは omniroute.nix の sops secret (coma 0400)。
+        name = "ollama-cloud";
+        base_url = "https://ollama.com/v1";
+        model = "deepseek-v4.1-flash";
+        api_key_file = config.sops.secrets."OLLAMA_CLOUD_API_KEY".path;
+      }
+    ];
+  };
+
+  # glanty-telegram が登録した定期タスク (~/.config/systemd/user/glanty-sched-*.service)
+  # にもプロバイダー一覧を渡す。登録時の環境に GLANTY_PROVIDERS_CONFIG があればユニットに
+  # 書き込まれるが、それより前に登録したユニットには無く、予備を使えないまま落ちる
+  # (2026-11-26 に OpenCode の 429 で owntracks-watch などが連続失敗した)。
+  # systemd の接頭辞ドロップイン (glanty-sched-.service.d) なら、登録し直さなくても
+  # 全タスクに効く。
+  systemd.user.units."glanty-sched-.service.d/providers.conf".text = ''
+    [Service]
+    Environment=GLANTY_PROVIDERS_CONFIG=/etc/glanty/providers.json
+  '';
+
   # glanty-agent の Telegram ボット。バイナリは glanty の flake が deploy-rs の user profile
   # (`deploy .#orangepi5` を glanty 側で実行) として coma の下に配るので、ここでは参照するだけ。
   # glanty を更新した後は `sudo systemctl restart glanty-telegram` で取り込む。
@@ -360,6 +436,15 @@ in
           "GLANTY_SCHEDULE_ENV_FILE=${config.sops.secrets."glanty-env".path}"
           # current_info などコネクタのツールを出す。スナップショットは watch が書く。
           "GLANTY_CONNECTORS_CONFIG=${glantyConnectors}"
+          # LLM プロバイダーと予備。登録する定期タスクにも引き継がれる。
+          "GLANTY_PROVIDERS_CONFIG=/etc/glanty/providers.json"
+          # Telegram だけ先頭プロバイダーのモデルを kimi に差し替える。
+          "OPENAI_MODEL=kimi-k2.7-code"
+          # 同時に走らせる会話の数 (既定より多くする)。
+          "GLANTY_MAX_PARALLEL=32"
+          "GLANTY_HISTORY_DIR=${home}/.local/share/glanty"
+          # ペルソナのプロンプト。中身は dotfiles に置かず、実機のファイルを参照するだけ。
+          "GLANTY_SYSTEM_PROMPT_FILE=${home}/.config/glanty/system_prompt.md"
         ];
         Restart = "on-failure";
         RestartSec = 10;
@@ -375,6 +460,8 @@ in
   # エージェント (current_info ツール) は必要になったらそれを読む。新着がなければモデルは呼ばれない。
   # 作業ディレクトリは glanty-telegram と同じなので、履歴の置き場所 (.glanty) も同じになる。
   # 新着があれば、その回はモデルが起こされて動く (GLANTY_NOTIFY=result で Telegram に結果を送る)。
+  # 新着が無くても、watch/tasks.json に未完了タスクがあれば (静音時間を除き) 続きのために起きる。
+  # 1 タスクは作った回のあと GLANTY_WATCH_TASK_RUNS 回 (既定 3) で打ち切られる。
   systemd.services.glanty-watch = lib.mkIf haveGlantyEnv (
     let
       home = config.users.users.coma.home;
@@ -391,14 +478,18 @@ in
         EnvironmentFile = config.sops.secrets."glanty-env".path;
         ExecStart = "${glantyProfile}/bin/glanty-agent";
         WorkingDirectory = "${home}/.local/share/glanty";
-        TimeoutStartSec = 600;
+        # POC をその場で走らせる回があるので、旧 watch-triage と同じ 30 分まで待つ。
+        # oneshot なので実行中に次のタイマーが来ても重ならない。
+        TimeoutStartSec = "30min";
         Environment = [
           "GLANTY_TASK=watch"
           "GLANTY_WATCH=1"
           "GLANTY_NOTIFY=result"
+          "GLANTY_WATCH_BRIEF=${glantyWatchBrief}"
           "GLANTY_CONNECTORS_CONFIG=${glantyConnectors}"
           "GLANTY_SHELL_WRAPPER=/run/current-system/sw/bin/glanty-sandbox-sh"
           "GLANTY_SCHEDULE_ENV_FILE=${config.sops.secrets."glanty-env".path}"
+          "GLANTY_PROVIDERS_CONFIG=/etc/glanty/providers.json"
           # token_command や gws を sh -c で探せるように。
           "PATH=/run/current-system/sw/bin"
         ];
