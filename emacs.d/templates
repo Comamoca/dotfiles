@@ -18,6 +18,12 @@ org-mode
        "#+EMOJI: 🦊" n
        "#+DRAFT: true" n n)
 
+org-mode :when (string-match-p "/slides/" (or buffer-file-name default-directory))
+(sh "** " (s title) n n
+    "#+begin_src typst-ts :tangle ./main.typ" n
+    "  == " title n
+    "#+end_src" n)
+
 emacs-lisp-mode
 
 
