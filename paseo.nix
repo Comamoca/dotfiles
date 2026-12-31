@@ -26,8 +26,8 @@
 #   「無いときだけ」実体ファイルとして置く。既存のファイルは触らない。
 # - Web UI: features.webUi.enabled = true でバンドル済みのブラウザクライアントを
 #   同じ 16119 番で配る (http://127.0.0.1:16119/)。待ち受けは 127.0.0.1 のまま
-#   なので、外部公開するなら dsh-web / omnigent と同じく Cloudflare Tunnel を
-#   足すこと (未設定)。
+#   で、外部には https://paseo.comamoca.dev として Cloudflare Tunnel
+#   (home.nix の cloudflared-paseo.service) と Access アプリ paseo を通して出す。
 # - relay / 音声: 初回の config.json で明示的に false にする。config.json が
 #   既にあって項目が無いと、Paseo は旧バージョンからの引き継ぎとみなして
 #   relay (relay.paseo.sh への常時接続) を有効にし、音声モデルも自動で
@@ -49,6 +49,10 @@
 #   プロバイダーになり、Claude のモデルを選んでも OpenRouter 互換側に送られて
 #   失敗した (2026-12-26 実測)。そのため Claude を既定にした専用サーバー
 #   jcode-paseo.service を別ソケットで常駐させ、そこへ繋ぐ。
+# - jcode-tui: TUI で作った既存のセッションを開くためのプロバイダー。TUI の共有
+#   サーバーに繋ぐ (専用サーバーで開くと、TUI と二重書き込みになって発言が
+#   消える)。`jcode acp` を直接使うと Paseo の一覧表示が TUI の応答を中断する
+#   ので、中継の bin/scripts/jcode-acp-shared を挟む。詳細は docs/paseo.md。
 let
   home = config.home.homeDirectory;
 
@@ -68,6 +72,12 @@ let
   # Paseo の config.json は変数を展開しないので絶対パスで書く (uid 1000 固定)。
   jcodeSocket = "/run/user/1000/jcode-paseo.sock";
   jcodeFireworksSocket = "/run/user/1000/jcode-paseo-fw.sock";
+  jcodeSharedSocket = "/run/user/1000/jcode.sock";
+
+  # 既存セッションの一覧 (ACP の session/list) は stable の 1.11.7 にも上流の
+  # 1.12.0 にも無く、手元のビルドにだけある。jcode-tui だけ current を使う。
+  jcodeCurrentBin = "${home}/.jcode/builds/current/jcode";
+  jcodeAcpShared = "${home}/.ghq/github.com/Comamoca/dotfiles/bin/scripts/jcode-acp-shared/jcode-acp-shared.mjs";
 
   # 初回だけ置く config.json。既存ファイルは Paseo 側の変更を残すため触らない。
   # 既存環境へのプロバイダー追加は docs/paseo.md の手順で行う。
@@ -117,6 +127,17 @@ let
           label = "Fireworks qwen4-max";
           isDefault = true;
         }
+      ];
+    };
+    # モデルは各セッションが保存しているものを使うので、ここでは指定しない。
+    agents.providers.jcode-tui = {
+      extends = "acp";
+      label = "Jcode (TUI)";
+      description = "TUI で作った Jcode セッションの続き";
+      command = [
+        jcodeAcpShared
+        jcodeCurrentBin
+        jcodeSharedSocket
       ];
     };
   };
@@ -202,6 +223,8 @@ in
         "PASEO_HOME=${dataDir}"
         "PASEO_LISTEN=127.0.0.1:${toString port}"
         "PASEO_WEB_UI_ENABLED=1"
+        # Host / Origin の検査で許可する公開ホスト名。無いとトンネル越しは 403。
+        "PASEO_HOSTNAMES=paseo.comamoca.dev"
         "PASEO_HOST=127.0.0.1:${toString port}"
         # エージェントはこの PATH で CLI を解決する (pi は ~/.bin にある)。
         "PATH=${home}/.bin:${home}/.local/bin:${config.home.profileDirectory}/bin:/run/wrappers/bin:/run/current-system/sw/bin:/usr/bin:/bin"
