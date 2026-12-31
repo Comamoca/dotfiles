@@ -136,6 +136,44 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   `JSON_SCHEMA`: no `require` (use `process.getBuiltinModule`), no object
   literals, and no colon-followed-by-space inside the expression.
 
+## jcode の Ollama / Ollama Cloud モデル
+
+jcode のモデルピッカーには 2 つの Ollama 欄が出る。中身の出どころが違う。
+
+- **Ollama (ローカル)**: `http://localhost:11434/v1/models` の一覧がそのまま出る。
+  `:cloud` 付きのモデルはローカル daemon が ollama.com へ中継する別名。
+  ollama.com 側で引退すると **410 Gone** を返し、jcode は
+  「`ollama serve` を確認して `ollama pull` しろ」という的外れなヒントを出す。
+  直し方は `ollama rm <model>` で別名を消し、エラー本文が示す後継を
+  `ollama pull <model>:cloud` で入れ直す。2026-12-31 に
+  `kimi-k2.5:cloud` / `deepseek-v4-flash:cloud` / `gemini-3-flash-preview:latest`
+  を削除し、`glm-5.3-flash:cloud` を入れた。
+- **ollama-cloud (直結)**: `~/.jcode/config.toml` の `[providers.ollama-cloud]`
+  (`base_url = https://ollama.com/v1`)。ピッカーに出るのは静的 `models` と
+  カタログの和集合。現行 id と context window は次で取れる。
+
+  ```sh
+  curl -s -H "Authorization: Bearer $OLLAMA_API_KEY" https://ollama.com/v1/models \
+    | jq -r '.models[] | [.slug, (.context_window|tostring)] | @tsv'
+  ```
+
+  2026-12-31 時点で `deepseek-v4.1-flash` / `glm-5.3-flash` / `glm-5.4` /
+  `kimi-k3.2-flash` (各 1048576) と `kimi-k2.7-code` (262144) を登録済み。
+  CLI からこのプロファイルを使うには `-p` ではなく
+  `jcode run --provider-profile ollama-cloud -m <id> '...'`。
+- `--provider` に `ollama-cloud` は渡せない (`ollama` だけが組み込み値)。
+  `jcode provider-doctor ollama-cloud` も「未知の openai-compatible」で
+  落ちる。検証は `jcode run --provider-profile` か実セッションで行う。
+
+## jcode の failover が別プロバイダの古いエラーで発火する
+
+共有デーモンの env に `JCODE_ACTIVE_PROVIDER=openrouter` (Fireworks ピン) が
+残っていると、ollama-cloud など別プロバイダのモデルを選んでも、直前の
+Fireworks 429 を理由に failover が走ってターンが失敗する。実際には
+ollama.com へのリクエストは 1 度も送られない (`22:12` のログで確認)。
+ピンの消し方は `docs/jcode-default-model.md` の
+`jcode server reload --force`。
+
 ## jcode の計画 → 実装フロー
 
 jcode で高性能モデルに実装計画を立てさせ、安価なモデルで実装する 2 段階の流れは
