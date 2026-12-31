@@ -143,6 +143,22 @@ paseo run --provider jcode-fireworks "テストを実行して"
 jcode を更新したら `systemctl --user restart jcode-paseo jcode-paseo-fireworks`
 で反映する。
 
+### 起動メニューから jcode の TUI を開く
+
+新しいワークスペースの「What to launch」で Jcode を選ぶと、Paseo の端末で jcode
+の TUI が開く。このメニューに並ぶのは ACP のプロバイダーではなく、
+`daemon.terminalProfiles` の端末プロファイル。上流の既定は Claude Code / Codex /
+OpenCode / Pi の 4 件で、設定すると置き換わるため、`paseo.nix` には既定の 4 件も
+書いてある。既存環境には次で登録する (再起動は要らない)。
+
+```sh
+paseo daemon config set daemon.terminalProfiles '[{"id":"jcode","name":"Jcode","command":"jcode"},{"id":"claude","name":"Claude Code","command":"claude","args":["{{{prompt}}}"],"icon":"claude"},{"id":"codex","name":"Codex","command":"codex","args":["{{{prompt}}}"],"icon":"codex"},{"id":"opencode","name":"OpenCode","command":"opencode","args":["--prompt={{{prompt}}}"],"icon":"opencode"},{"id":"pi","name":"Pi","command":"pi","args":["{{{prompt}}}"],"icon":"pi"}]'
+```
+
+jcode の TUI は起動時にプロンプトを受け取れないので、開いてから入力する。Paseo
+の チャット画面で jcode を使うときは、メニューは「Chat」のまま、モデルの選択で
+Jcode を選ぶ。
+
 ### TUI のセッションの続きを Paseo で送る
 
 プロバイダー `jcode-tui` (表示名「Jcode (TUI)」) で開く。TUI の共有サーバー

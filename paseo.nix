@@ -87,6 +87,44 @@ let
     daemon = {
       listen = "127.0.0.1:${toString port}";
       relay.enabled = false;
+      # 起動メニュー (What to launch) の端末プロファイル。書くと上流の既定の
+      # 4 件が置き換わるので、それも並べる。jcode の TUI は起動時にプロンプトを
+      # 受け取れないので、{{{prompt}}} は付けない。
+      terminalProfiles = [
+        {
+          id = "jcode";
+          name = "Jcode";
+          command = "jcode";
+        }
+        {
+          id = "claude";
+          name = "Claude Code";
+          command = "claude";
+          args = [ "{{{prompt}}}" ];
+          icon = "claude";
+        }
+        {
+          id = "codex";
+          name = "Codex";
+          command = "codex";
+          args = [ "{{{prompt}}}" ];
+          icon = "codex";
+        }
+        {
+          id = "opencode";
+          name = "OpenCode";
+          command = "opencode";
+          args = [ "--prompt={{{prompt}}}" ];
+          icon = "opencode";
+        }
+        {
+          id = "pi";
+          name = "Pi";
+          command = "pi";
+          args = [ "{{{prompt}}}" ];
+          icon = "pi";
+        }
+      ];
     };
     features = {
       webUi.enabled = true;
