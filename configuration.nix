@@ -15,6 +15,13 @@ let
 
   containers = import ./containers.nix { inherit pkgs; };
 
+  # プロンプト記号のカラーフォント (pkgs/prompt-glyphs に画像を置く)
+  promptGlyphs = pkgs.callPackage ./pkgs/prompt-glyphs { };
+
+  # Nerd Fonts のアイコン (BMP の私用領域) を 16 進のコードポイントで書く。
+  # ソースに直接書くとエディタ上で見えず、どの記号か判別できないため。
+  nf = hex: builtins.fromJSON ''"\u${hex}"'';
+
   # flake input 経由 (flake.lock で固定)。以前は可動タグ nixos-unstable.tar.gz を
   # 固定 sha256 で fetchTarball しており、上流が進むたびに hash mismatch で
   # 評価全体が壊れていた。更新は `nix flake update nixpkgs-unstable` で行う。
@@ -40,6 +47,8 @@ in
       noto-fonts-cjk-sans
       noto-fonts-color-emoji
       twemoji-color-font
+      # U+100000-U+100001。Alacritty は fontconfig のフォールバックで拾う。
+      promptGlyphs
       # nerd-fonts
     ];
     fontDir.enable = true;
@@ -698,11 +707,19 @@ in
       viAlias = true;
       vimAlias = true;
     };
-    starship = {
-      enable = true;
-    };
+    # 設定は programs.starship.settings ではなく /etc/starship.toml に置く
+    # (下の environment.etc を参照)。
+    starship.enable = true;
     fish = {
       enable = true;
+      # 固定パス化 (environment.etc."starship.toml") より前から動いているプロセス
+      # (herdr のサーバーなど) はストアのパスを STARSHIP_CONFIG に持ったままで、
+      # set-environment も再読込されない。その値を引き継いだら固定パスに戻す。
+      interactiveShellInit = ''
+        if string match -q '/nix/store/*' -- "$STARSHIP_CONFIG"
+            set -gx STARSHIP_CONFIG /etc/starship.toml
+        end
+      '';
     };
     # kitty.enable = true;
   };
@@ -737,6 +754,38 @@ in
       common.default = "*";
     };
   };
+
+  # Starship の設定。programs.starship.settings はストアのパス (ハッシュ付き) を
+  # STARSHIP_CONFIG に入れるため、設定を変えるたびにパスが変わる。herdr の
+  # サーバーのように長く動くプロセスは古いパスを環境変数で持ち続け、その下で開く
+  # fish はそれを引き継ぐ (NixOS の fish 初期化は既存の STARSHIP_CONFIG を
+  # 上書きしない) ので、変更が反映されない。固定パスにして中身だけ差し替える。
+  environment.etc."starship.toml".source = (pkgs.formats.toml { }).generate "starship.toml" {
+    # format は既定 ($all) のまま。character は入力行の頭 (❯ の位置) に出る。
+    # 記号を pkgs/prompt-glyphs の画像にする。絵が右隣のセルへ少しはみ出すので
+    # 後ろに空白を 1 つ置く。
+    character = {
+      success_symbol = "${promptGlyphs.success} ";
+      error_symbol = "${promptGlyphs.error} ";
+    };
+    # 既定の [$✘!+?⇡] は種類が記号 1 文字だけで、件数も色の区別も無い。
+    # 種類ごとに Nerd Fonts のアイコン・件数・色を付け、角括弧をやめる。
+    # 色は端末のパレット名なので catppuccin のテーマに従う。
+    git_status = {
+      format = "($ahead_behind$all_status)";
+      ahead = "[⇡\${count}](bold cyan) ";
+      behind = "[⇣\${count}](bold purple) ";
+      diverged = "[⇡\${ahead_count}⇣\${behind_count}](bold red) ";
+      conflicted = "[${nf "f071"} \${count}](bold red) "; # nf-fa-warning
+      stashed = "[${nf "f01c"} \${count}](blue) "; # nf-fa-inbox
+      staged = "[${nf "f067"} \${count}](green) "; # nf-fa-plus
+      renamed = "[${nf "f0ec"} \${count}](purple) "; # nf-fa-exchange
+      modified = "[${nf "f040"} \${count}](yellow) "; # nf-fa-pencil
+      deleted = "[${nf "f014"} \${count}](red) "; # nf-fa-trash_o
+      untracked = "[${nf "f128"} \${count}](bright-black) "; # nf-fa-question
+    };
+  };
+  environment.variables.STARSHIP_CONFIG = "/etc/starship.toml";
 
   # List packages installed in system profile. To search, run:
   # $ nix search wget
