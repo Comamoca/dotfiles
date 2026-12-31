@@ -71,6 +71,17 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   hand stops matching and becomes a protected user entry).
 - The generator runs from `omniroute-combos.timer` (`omniroute.nix`). Run
   `omniroute-combos --check` to see whether the client lists are stale.
+- opencode 2.x のプラグインは `export default { id, setup(ctx) }` が必須
+  (v1 の `export const Plugin = async ({ client }) => ({ config })` 形式は
+  "Plugin must export a default definition" でロードに失敗する。2026-12-31 に
+  `omniroute-combos.ts` を v2 へ移植済み。`btw.ts` / `weave-key.ts` /
+  `herdr-agent-state.js` はまだ v1 形式で失敗し続けている)。v2 の provider
+  設定には v1 の `options.apiKey` に相当する場所が無いので、
+  `omniroute-combos.ts` は `ctx.provider.transform` で
+  `headers.Authorization` に鍵を注入し、`ctx.model.transform` で combo を
+  catalog へ足す。この 2 つが効かないと opencode から OmniRoute は 401 に
+  なる (opencode は `OMNIROUTE_API_KEY` 環境変数も `{env:...}` 補間も
+  provider の apiKey には使わない)。
 - vix (0.6.1, source-verified): model _selection_ is prefix-based
   (`Registry.ParseModel`), and the Models tab (F3) live-discovers `local: true`
   providers via `GET {base}/models` (`internal/daemon/local_providers.go`) —

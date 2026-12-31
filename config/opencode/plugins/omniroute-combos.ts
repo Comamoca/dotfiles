@@ -1,11 +1,11 @@
 /**
  * omniroute-combos: OmniRoute で追加した combo を opencode のモデル一覧へ
- * 自動で載せるプラグイン。
+ * 自動で載せるプラグイン (opencode v2 プラグイン API)。
  *
  * OmniRoute は combo を `GET /v1/models` に `owned_by: "combo"` として出すが、
  * opencode の provider 設定 (`opencode.json`) はモデル一覧が静的で、
- * 書いていないモデルは選択できない。本プラグインは config 読み込み時に
- * combo 一覧を取り込み、`provider.omniroute.models` へ足す。
+ * 書いていないモデルは選択できない。本プラグインは起動時に combo 一覧を
+ * 取り込み、model catalog へ足す。
  *
  * 取得順:
  *   1. `~/.config/opencode/omniroute-combos.json`
@@ -13,7 +13,6 @@
  *   2. 無い/壊れている場合は `GET /v1/models` を直接叩く
  *
  * combo 名 (`auto/coding:fast` 等) は opencode のモデル ID にそのまま使う。
- * `ProviderModelNotFoundError` を避けるため、明示的に `models` へ登録する。
  *
  * combo は実体が複数モデルの混合なので単価が一意に決まらない。料金を
  * 持たないままだとステータスバーのコストが常に $0 になるため、
@@ -21,12 +20,15 @@
  * 参照して `cost` を付ける。無い combo は従来どおり cost 無しで載せる。
  *
  * さらに `REQUIRE_API_KEY=true` の OmniRoute は Authorization が無いと 401 を
- * 返し、opencode 側ではセッションが即座に「interrupted」扱いで途切れる。
- * config hook で `provider.omniroute.options.apiKey` に鍵を注入する
- * (droid の apiKeyHelper と同じ立ち位置。鍵は静的ファイルに置かず、
+ * 返す。v2 の provider 設定には v1 の `options.apiKey` に相当する場所が無いので、
+ * `provider.transform` で `headers.Authorization` に鍵を注入する (droid の
+ * apiKeyHelper と同じ立ち位置。鍵は静的ファイルに置かず、
  * `/run/user/1000/omniroute.env` (sops-nix 管理の symlink) から毎回読む)。
+ *
+ * opencode v2 のプラグインは `export default { id, setup(ctx) }` が必須。
+ * v1 の `export const Plugin = async ({ client }) => ({ config })` 形式は
+ * ロード時に "Plugin must export a default definition" で失敗する。
  */
-import type { Plugin } from "@opencode-ai/plugin";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -154,42 +156,50 @@ async function fromApi(): Promise<ComboEntry[] | undefined> {
   }
 }
 
-export const OmnirouteCombosPlugin: Plugin = async ({ client }) => {
-  const log = async (message: string, extra?: Record<string, unknown>) => {
-    try {
-      await client.app.log({
-        body: { service: "omniroute-combos", level: "info", message, extra },
-      });
-    } catch {
-      // ログ取得に失敗しても本処理は続ける
-    }
-  };
+function log(message: string): void {
+  // v2 のプラグインからは client.app.log が使えないので stderr に出す
+  // (--print-logs と opencode のログファイルに載る)。
+  console.error(`[omniroute-combos] ${message}`);
+}
 
-  const cached = fromSnapshot();
+type ModelRecord = {
+  limit?: { context?: number; output?: number };
+};
 
-  return {
-    config: async (config) => {
-      const provider = config.provider?.[PROVIDER_ID];
-      if (!provider) return;
+export default {
+  id: "omniroute-combos",
+  async setup(ctx: any): Promise<void> {
+    // 鍵は毎回ファイルから読む (環境変数があればそちらを優先)。
+    const key = apiKey();
 
-      // OmniRoute は鍵付きでしか API を受け付けない (REQUIRE_API_KEY=true)。
-      // 鍵が取れないときは静かに退き、既存の options を壊さない。
-      const comboApiKey = apiKey();
-      if (comboApiKey) {
-        provider.options = {
-          ...(provider.options ?? {}),
-          apiKey: comboApiKey,
-        };
-      }
-
-      const combos = cached ?? (await fromApi());
-      if (!combos || combos.length === 0) {
-        await log("no combos found; leaving omniroute models untouched");
+    await ctx.provider.transform((draft: any) => {
+      if (!key) {
+        log("no OmniRoute api key; leaving provider headers untouched");
         return;
       }
+      try {
+        draft.update(PROVIDER_ID, (provider: any) => {
+          provider.headers = {
+            ...(provider.headers ?? {}),
+            Authorization: `Bearer ${key}`,
+          };
+        });
+      } catch (error) {
+        log(`failed to inject Authorization header: ${String(error)}`);
+      }
+    });
 
-      const models: Record<string, unknown> = { ...(provider.models ?? {}) };
-      const { costs, source: costSource } = comboCosts();
+    const combos = fromSnapshot() ?? (await fromApi());
+    if (!combos || combos.length === 0) {
+      log("no combos found; leaving omniroute models untouched");
+      return;
+    }
+
+    const { costs, source: costSource } = comboCosts();
+
+    await ctx.model.transform((draft: any) => {
+      const record = draft.provider.get(PROVIDER_ID);
+      if (!record) return;
       const added: string[] = [];
       let withCost = 0;
       for (const combo of combos) {
@@ -199,10 +209,8 @@ export const OmnirouteCombosPlugin: Plugin = async ({ client }) => {
         // opencode で context window の表示が分かれる。
         // 2026-11-10: static-thrifty の limit が 65536/32768 のまま残り、
         // 実値 (1000000/131072) と大きく乖離していた実績あり)。
-        if (models[combo.id]) {
-          const existing = models[combo.id] as
-            | { limit?: { context?: number; output?: number } }
-            | undefined;
+        const existing = record.models.get(combo.id) as ModelRecord | undefined;
+        if (existing) {
           const oldCtx = existing?.limit?.context;
           const oldOut = existing?.limit?.output;
           const newCtx = combo.contextWindow ?? undefined;
@@ -211,7 +219,7 @@ export const OmnirouteCombosPlugin: Plugin = async ({ client }) => {
             (newCtx && oldCtx && oldCtx !== newCtx) ||
             (newOut && oldOut && oldOut !== newOut)
           ) {
-            await log(
+            log(
               `stale limit for ${combo.id}: config={context:${oldCtx},output:${oldOut}} ` +
                 `!= snapshot={context:${newCtx},output:${newOut}}; ` +
                 `fix ${comboFile()} by hand`,
@@ -224,22 +232,42 @@ export const OmnirouteCombosPlugin: Plugin = async ({ client }) => {
         if (combo.maxTokens) limit.output = combo.maxTokens;
         const cost = costs[combo.id];
         if (cost) withCost += 1;
-        models[combo.id] = {
-          name: combo.name ?? combo.id,
-          ...(Object.keys(limit).length > 0 ? { limit } : {}),
-          ...(cost ? { cost } : {}),
-        };
-        added.push(combo.id);
+        try {
+          draft.update(PROVIDER_ID, combo.id, (model: any) => {
+            model.name = combo.name ?? combo.id;
+            if (Object.keys(limit).length > 0) {
+              model.limit = { ...(model.limit ?? {}), ...limit };
+            }
+            if (cost) {
+              model.cost = [
+                {
+                  input: cost.input,
+                  output: cost.output,
+                  cache: {
+                    read: cost.cacheRead ?? 0,
+                    write: cost.cacheWrite ?? 0,
+                  },
+                },
+              ];
+            }
+            model.capabilities = {
+              ...(model.capabilities ?? {}),
+              tools: true,
+              input: model.capabilities?.input ?? ["text"],
+              output: model.capabilities?.output ?? ["text"],
+            };
+          });
+          added.push(combo.id);
+        } catch (error) {
+          log(`failed to add combo ${combo.id}: ${String(error)}`);
+        }
       }
-      provider.models = models;
-
-      await log(
-        `omniroute combos registered (${combos.length} combos, ${added.length} new, ${withCost} with cost)`,
-        {
-          added,
-          costSource: costSource ?? null,
-        },
-      );
-    },
-  };
+      if (added.length > 0) {
+        log(
+          `omniroute combos registered (${combos.length} combos, ${added.length} new, ${withCost} with cost)` +
+            (costSource ? `; cost source ${costSource}` : ""),
+        );
+      }
+    });
+  },
 };
