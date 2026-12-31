@@ -13,7 +13,9 @@
 //   - 補完データは /app/data/pricing-backfill.json に置かれていること。
 //
 // ルール:
-//   - 既に料金がある (実データ) モデルは絶対に上書きしない。
+//   - 既に料金がある (実データ) モデルは絶対に上書きしない。ただし
+//     補完 JSON の "$authoritative" に列挙したプロバイダは、公式料金表を
+//     写した確定値なので既存の推定値も上書きする (例: ollamacloud)。
 //   - 料金表が存在しないプロバイダ (自動生成キーなど) には新しい表を作る。
 //   - 反映後に pricing の読み取りキャッシュが再構築されるよう、
 //     呼び出し側で OmniRoute を再起動するか GET /api/pricing を再取得する。
@@ -43,12 +45,14 @@ for (const row of rows) {
   }
 }
 
+const authoritative = new Set(patch["$authoritative"] ?? []);
 let added = 0;
 let kept = 0;
 for (const [provider, models] of Object.entries(patch)) {
+  if (provider.startsWith("$")) continue;
   const table = tables.get(provider) ?? {};
   for (const [model, price] of Object.entries(models)) {
-    if (table[model]) {
+    if (table[model] && !authoritative.has(provider)) {
       kept += 1;
       continue;
     }
@@ -72,5 +76,5 @@ db.transaction(() => {
 db.close();
 
 console.log(
-  `[pricing-backfill] providers=${Object.keys(patch).length} added=${added} kept(existing)=${kept}`,
+  `[pricing-backfill] providers=${Object.keys(patch).filter((k) => !k.startsWith("$")).length} added=${added} kept(existing)=${kept}`,
 );
