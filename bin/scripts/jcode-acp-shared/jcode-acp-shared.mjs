@@ -11,6 +11,9 @@
 //   中継は、session/list を使った接続の load を断る。Paseo は題名だけで一覧を出す。
 // - 別のサーバーが開いているセッションを load すると、二重書き込みになる。
 //   中継は ~/.jcode/active_pids を見て断る。
+// - session/load の再生で、jcode はツールの出力も区切りの無い発言として送る。Paseo は
+//   続く発言を 1 つにつなぐので、Markdown が崩れる。中継は保存データと突き合わせ、
+//   ツールの出力をツール呼び出しに戻し、発言ごとに messageId を付ける。
 //
 // 仕様と使い方は docs/paseo.md。
 import { spawn } from "node:child_process";
@@ -22,8 +25,40 @@ import { fileURLToPath } from "node:url";
 
 const failure = (id, message) => ({ reply: { jsonrpc: "2.0", id, error: { code: -32000, message } } });
 
-export function createRelay({ foreignOwner }) {
+// Paseo が専用の表示を持つもの。ほかは種類を付けず、表題と出力だけを見せる。
+const TOOL_KINDS = { bash: "execute", read: "read", agentgrep: "search" };
+
+const toolCall = ({ text, tool }) => {
+  const path = tool.input?.file_path;
+  const kind = TOOL_KINDS[tool.name];
+  return {
+    sessionUpdate: "tool_call",
+    toolCallId: tool.id,
+    title: tool.input?.intent ?? tool.name,
+    ...(kind && { kind }),
+    status: tool.failed ? "failed" : "completed",
+    ...(path && { locations: [{ path }] }),
+    rawInput: tool.input,
+    content: [{ type: "content", content: { type: "text", text } }],
+    rawOutput: { output: text, ...(tool.failed && { error: text }) },
+  };
+};
+
+/** 1 回の session/load の再生を直す。BLOCKS は保存された本文とツールの出力 (古い順)。 */
+function createReplay(sessionId, blocks) {
+  let next = 0;
+  let count = 0;
+  return (update) => {
+    const found = blocks.findIndex((b, i) => i >= next && b.text === update.content?.text);
+    if (found >= 0) next = found + 1;
+    if (blocks[found]?.tool) return toolCall(blocks[found]);
+    return { ...update, messageId: `${sessionId}-replay-${count++}` };
+  };
+}
+
+export function createRelay({ foreignOwner, history = () => [] }) {
   let listed = false;
+  const loads = new Map(); // 実行中の load の要求 id → { sessionId, fix }
   const prompts = new Map(); // 実行中の prompt の要求 id → セッション id
 
   return {
@@ -51,12 +86,25 @@ export function createRelay({ foreignOwner }) {
               `セッション ${sessionId} は別の jcode サーバー (PID ${owner}) が開いています。閉じてから開き直してください`,
             );
           }
+          if (method === "session/load") loads.set(id, { sessionId });
         }
       }
       return { forward: true };
     },
-    fromAgent({ id, method }) {
-      if (method === undefined) prompts.delete(id);
+    /** 書き換えたメッセージを返す。そのまま渡すなら undefined。 */
+    fromAgent(message) {
+      const { id, method, params } = message;
+      if (method === undefined) {
+        prompts.delete(id);
+        loads.delete(id);
+        return undefined;
+      }
+      if (!/^(agent|user)_message_chunk$/.test(params?.update?.sessionUpdate)) return undefined;
+      const load = [...loads.values()].find((l) => l.sessionId === params.sessionId);
+      if (!load) return undefined;
+      // 保存データは再生が始まってから読む。先に読むと、その間の追記を取りこぼす。
+      load.fix ??= createReplay(params.sessionId, history(params.sessionId));
+      return { ...message, params: { ...params, update: load.fix(params.update) } };
     },
   };
 }
@@ -81,6 +129,29 @@ export function findForeignOwner({ home, socket, isJcode = isJcodeProcess }) {
   };
 }
 
+/** 保存されたセッションの本文とツールの出力を、古い順に返す関数。 */
+export function readHistory({ home }) {
+  return (sessionId) => {
+    if (!/^\w+$/.test(sessionId)) return [];
+    const file = join(home, "sessions", sessionId);
+    const journal = (readText(`${file}.journal.jsonl`) ?? "").split("\n").map(parse);
+    const saved = [parse(readText(`${file}.json`)).messages, ...journal.map((j) => j.append_messages)];
+    // ジャーナルが本体へまとめられる途中だと、同じメッセージが両方にある。
+    const messages = new Map(saved.flatMap((m) => m ?? []).map((m) => [m.id, m]));
+    const tools = new Map();
+    const blocks = [];
+    for (const block of [...messages.values()].flatMap((m) => m.content)) {
+      if (block.type === "text") blocks.push({ text: block.text });
+      if (block.type === "tool_use") tools.set(block.id, block);
+      if (block.type === "tool_result") {
+        const { name = "tool", input } = tools.get(block.tool_use_id) ?? {};
+        blocks.push({ text: block.content, tool: { id: block.tool_use_id, name, input, failed: block.is_error === true } });
+      }
+    }
+    return blocks;
+  };
+}
+
 const parse = (line) => {
   try {
     return JSON.parse(line) ?? {};
@@ -95,7 +166,7 @@ function main([jcode, socket]) {
     process.exit(2);
   }
   const home = process.env.JCODE_HOME || join(homedir(), ".jcode");
-  const relay = createRelay({ foreignOwner: findForeignOwner({ home, socket }) });
+  const relay = createRelay({ foreignOwner: findForeignOwner({ home, socket }), history: readHistory({ home }) });
   const child = spawn(jcode, ["--socket", socket, "--no-update", "acp"], { stdio: ["pipe", "pipe", "inherit"] });
 
   createInterface({ input: process.stdin })
@@ -106,8 +177,8 @@ function main([jcode, socket]) {
     })
     .on("close", () => child.stdin.end());
   createInterface({ input: child.stdout }).on("line", (line) => {
-    relay.fromAgent(parse(line));
-    process.stdout.write(line + "\n");
+    const changed = relay.fromAgent(parse(line));
+    process.stdout.write((changed ? JSON.stringify(changed) : line) + "\n");
   });
 
   child.stdin.on("error", () => {}); // jcode が先に終わった場合。終了は close で扱う
