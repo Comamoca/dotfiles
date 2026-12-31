@@ -18,7 +18,11 @@ let
   port = 4433;
 in
 {
-  services.hister = {
+  # nixpkgs 側で services.hister は services.nogon に改名された (hister 0.21 以降の
+  # 環境変数 NOGON_* を前提にしている)。ここで使う hister 0.18.0 は HISTER_* しか
+  # 読まないので、モジュールが用意する config (/run/nogon/config.yml) を HISTER_*
+  # にも渡す。
+  services.nogon = {
     enable = true;
     # クライアント (ローカルの home-manager 版 / ブラウザ拡張) と同じ v0.18.0 に揃える。
     # nixpkgs の hister は 0.21.0 でバージョンが食い違う。
@@ -31,11 +35,18 @@ in
     };
   };
 
-  systemd.services.hister.serviceConfig = {
-    MemoryHigh = "500M";
-    MemoryMax = "800M";
-    # 他サービス (microvm など) より先に OOM で落とされるようにする。
-    OOMScoreAdjust = 300;
+  systemd.services.nogon = {
+    environment = {
+      HISTER_CONFIG = "/run/nogon/config.yml";
+      HISTER_DATA_DIR = "/var/lib/hister";
+      HISTER_PORT = toString port;
+    };
+    serviceConfig = {
+      MemoryHigh = "500M";
+      MemoryMax = "800M";
+      # 他サービス (microvm など) より先に OOM で落とされるようにする。
+      OOMScoreAdjust = 300;
+    };
   };
 
   systemd.services.hister-tailscale-serve = {
@@ -44,7 +55,7 @@ in
     after = [
       "tailscaled.service"
       "tailscaled-autoconnect.service"
-      "hister.service"
+      "nogon.service"
     ];
     wants = [ "tailscaled.service" ];
     # tailscaled がまだログイン前だと失敗するので、つながるまで再試行する。
