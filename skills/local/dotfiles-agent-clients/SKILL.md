@@ -115,3 +115,14 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   with `new Function(... "with(ctx) { eval(expr) }")` under YAML
   `JSON_SCHEMA`: no `require` (use `process.getBuiltinModule`), no object
   literals, and no colon-followed-by-space inside the expression.
+
+## jcode の計画 → 実装フロー
+
+jcode で高性能モデルに実装計画を立てさせ、安価なモデルで実装する 2 段階の流れは
+`jcode-plan-implement` コマンドにまとめてある
+(`bin/scripts/jcode-plan-implement/`、`docs/jcode-plan-implement.md`、skill
+`jcode-plan-implement`)。planner は未指定なら jcode の `[provider] default_model`
+をそのまま使うので、既定モデルを変えると planner も変わる。implementer の既定は
+`fireworks:accounts/fireworks/models/deepseek-v4p1-flash` (weave router は 2026-12-31
+に昇格先が壊れていて implementer が失敗したので直の provider にした。weave を使う
+ときは `--implementer weave:deepseek/deepseek-v4.1-flash` のように明示する)。

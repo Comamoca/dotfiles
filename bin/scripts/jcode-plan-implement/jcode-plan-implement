@@ -1,0 +1,310 @@
+#!/usr/bin/env bash
+# jcode-plan-implement: 高性能モデルに実装計画を立てさせ、その計画を安価なモデルで
+# 実装させる 2 段階の jcode 実行を 1 コマンドにまとめる。
+#
+#   1. planner    : 読み取り専用ツール (read / agentgrep / webfetch / websearch) で
+#                   コードを読ませ、実装計画だけを Markdown で返させる
+#   2. implementer: 計画をプロンプトに埋め込み、通常のツールで実装させる
+#
+# 計画は ~/.jcode/plans/<timestamp>-<repo>.md に残る。--plan-only で計画だけ、
+# --from-plan FILE で既存の計画から実装だけ行える。plan を直してから安いモデルに
+# 渡したいときは、この 2 つを組み合わせる。
+#
+# 使い方:
+#   jcode-plan-implement "認証のリトライを実装して"
+#   jcode-plan-implement --plan-only "タスク"
+#   jcode-plan-implement --from-plan ~/.jcode/plans/20261231-210000-dotfiles.md
+#
+# モデルの既定:
+#   planner     : jcode の config.toml の既定 (現在 claude-opus-5-6 / effort high)
+#   implementer : fireworks:accounts/fireworks/models/deepseek-v4p1-flash
+# 変更は --planner / --implementer か環境変数
+# (JCODE_PLAN_PLANNER / JCODE_PLAN_IMPLEMENTER) で行う。route は
+# "provider:model" 形式で、model は省略できる。provider が
+# ~/.jcode/config.toml の [providers.<name>] に一致するなら --provider-profile
+# として渡し、そうでなければ -p として渡す (weave は provider ではなく profile)。
+#
+# 環境変数:
+#   JCODE_PLAN_PLANNER       planner の route (既定: 空 = config.toml の既定)
+#   JCODE_PLAN_IMPLEMENTER   implementer の route (既定: fireworks:accounts/fireworks/models/deepseek-v4p1-flash)
+#   JCODE_PLAN_EFFORT        planner の effort (既定: high)
+#   JCODE_PLAN_DIR           計画の保存先 (既定: ~/.jcode/plans)
+#   JCODE_PLAN_TIMEOUT       planner の制限秒 (既定: 1800)
+#   JCODE_PLAN_IMPL_TIMEOUT  implementer の制限秒 (既定: 3600)
+#   JCODE_PLAN_JCODE         jcode の代わりに使うコマンド (テスト用)
+#   JCODE_CONFIG_TOML        config.toml のパス (既定: ~/.jcode/config.toml)
+#
+# 終了コード: 0 成功、2 引数エラー、3 planner 失敗、4 implementer 失敗。
+set -euo pipefail
+
+JCODE_BIN=${JCODE_PLAN_JCODE:-jcode}
+CONFIG_TOML=${JCODE_CONFIG_TOML:-$HOME/.jcode/config.toml}
+PLANNER=${JCODE_PLAN_PLANNER:-}
+IMPLEMENTER=${JCODE_PLAN_IMPLEMENTER:-fireworks:accounts/fireworks/models/deepseek-v4p1-flash}
+PLAN_EFFORT=${JCODE_PLAN_EFFORT:-high}
+PLAN_DIR=${JCODE_PLAN_DIR:-$HOME/.jcode/plans}
+PLAN_TIMEOUT=${JCODE_PLAN_TIMEOUT:-1800}
+IMPL_TIMEOUT=${JCODE_PLAN_IMPL_TIMEOUT:-3600}
+PLANNER_TOOLS=read,agentgrep,webfetch,websearch
+WORKDIR=$PWD
+PLAN_ONLY=0
+FROM_PLAN=
+PLAN_OUT=
+
+usage() {
+  cat <<'EOF'
+jcode-plan-implement: 高性能モデルで計画を立て、安価なモデルで実装する。
+
+使い方:
+  jcode-plan-implement [オプション] <タスク>
+
+オプション:
+  -C, --dir DIR            対象リポジトリ (既定: 現在のディレクトリ)
+  --planner ROUTE          planner の provider[:model] (既定: config.toml の既定)
+  --implementer ROUTE      implementer の provider[:model] (既定: fireworks:accounts/fireworks/models/deepseek-v4p1-flash)
+  --effort LEVEL           planner の reasoning effort (既定: high)
+  --plan-only              計画を保存して終了する
+  --from-plan FILE         既存の計画ファイルから実装だけ行う
+  --plan-out FILE          計画の保存先 (既定: ~/.jcode/plans/<timestamp>-<repo>.md)
+  -h, --help               このヘルプ
+EOF
+}
+
+die() {
+  echo "jcode-plan-implement: $*" >&2
+  exit 2
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -C|--dir)
+      [ $# -ge 2 ] || die "-C にはディレクトリが必要"
+      WORKDIR=$2
+      shift 2
+      ;;
+    --planner)
+      [ $# -ge 2 ] || die "--planner には route が必要"
+      PLANNER=$2
+      shift 2
+      ;;
+    --implementer)
+      [ $# -ge 2 ] || die "--implementer には route が必要"
+      IMPLEMENTER=$2
+      shift 2
+      ;;
+    --effort)
+      [ $# -ge 2 ] || die "--effort にはレベルが必要"
+      PLAN_EFFORT=$2
+      shift 2
+      ;;
+    --plan-only)
+      PLAN_ONLY=1
+      shift
+      ;;
+    --from-plan)
+      [ $# -ge 2 ] || die "--from-plan にはファイルが必要"
+      FROM_PLAN=$2
+      shift 2
+      ;;
+    --plan-out)
+      [ $# -ge 2 ] || die "--plan-out にはファイルが必要"
+      PLAN_OUT=$2
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      die "未知のオプション: $1 (--help を参照)"
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+task="$*"
+
+[ -d "$WORKDIR" ] || die "ディレクトリが無い: $WORKDIR"
+WORKDIR=$(cd "$WORKDIR" && pwd)
+root=$(git -C "$WORKDIR" rev-parse --show-toplevel 2>/dev/null || true)
+[ -n "$root" ] || root=$WORKDIR
+
+if [ -n "$FROM_PLAN" ] && [ "$PLAN_ONLY" = 1 ]; then
+  die "--from-plan と --plan-only は同時に使えない"
+fi
+if [ -z "$FROM_PLAN" ] && [ -z "$task" ]; then
+  die "タスクを指定するか、--from-plan FILE を渡す"
+fi
+
+ROUTE_ARGS=()
+build_route() {
+  local route=$1 provider model
+  ROUTE_ARGS=()
+  [ -n "$route" ] || return 0
+  case "$route" in
+    *:*) provider=${route%%:*}; model=${route#*:} ;;
+    *) provider=$route; model= ;;
+  esac
+  [ -n "$provider" ] || die "route が不正: $route"
+  if [ -f "$CONFIG_TOML" ] && grep -q "^\[providers\.${provider//./\\.}\]" "$CONFIG_TOML"; then
+    ROUTE_ARGS=(--provider-profile "$provider")
+  else
+    ROUTE_ARGS=(-p "$provider")
+  fi
+  [ -z "$model" ] || ROUTE_ARGS+=(--model "$model")
+}
+
+# weave router は応答の先頭に "✦ **Weave Router** → ..." の行を差し込む。
+# 計画として保存するときは取り除く。
+strip_router_banner() {
+  sed -E '/^✦ \*\*Weave Router\*\*/d' | sed -E '/./,$!d'
+}
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# jcode の headless run を実行し、JSON を $out に保存する。
+# 失敗・タイムアウト・JSON でない出力はメッセージを出して 1 を返す。
+run_jcode() {
+  local phase=$1 limit=$2 out=$3 err=$4
+  shift 4
+  local status=0
+  timeout --kill-after=30 "$limit" "$JCODE_BIN" --quiet --no-update --no-selfdev \
+    -C "$root" "$@" >"$out" 2>"$err" || status=$?
+  if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+    echo "[$phase] ${limit} 秒でタイムアウトした" >&2
+    return 1
+  fi
+  if [ "$status" -ne 0 ]; then
+    echo "[$phase] jcode が失敗した (exit $status):" >&2
+    sed 's/^/  /' "$err" >&2
+    return 1
+  fi
+  if ! jq -e 'has("text")' "$out" >/dev/null 2>&1; then
+    echo "[$phase] jcode の出力が JSON ではない:" >&2
+    head -c 2000 "$out" >&2
+    echo >&2
+    sed 's/^/  /' "$err" >&2
+    return 1
+  fi
+}
+
+describe_result() {
+  local out=$1
+  jq -r '
+    . as $root
+    | ([($root.provider // ""), ($root.model // "")] | map(select(. != "")) | join(" / ")) as $who
+    | ($root.run_usage // $root.usage // {}) as $u
+    | ($u.prompt_tokens // $u.input_tokens) as $in
+    | ($u.output_tokens) as $out
+    | "\($who)"
+      + (if $in != null or $out != null then " (input=\($in // "?") output=\($out // "?"))" else "" end)
+  ' "$out" 2>/dev/null || true
+}
+
+plan_prompt() {
+  cat <<EOF
+あなたは実装計画だけを立てる。ファイルの変更、コマンドの実行、コミットはしない。
+
+タスク:
+$task
+
+対象リポジトリ: $root
+
+手順:
+1. コードを読み、現状の構造・制約・既存の規約を確認する
+2. 実装手順を番号付きで書く。各手順に変更するファイルパスと変更内容を含める
+3. 検証方法 (実行するテストやコマンド) を書く
+4. 前提や不確実な点があれば明記する
+
+制約:
+- 実装者は同じ作業ディレクトリで 1 回だけ実行される。worktree の作成、
+  ブランチ操作、コミットは計画に含めない
+- リポジトリのグローバル指示 (wt、takt など) のうち、別セッションの作業を
+  前提にする手順は計画に含めない
+
+出力は Markdown の実装計画だけにする。前置き・作業ログ・完了報告は不要。
+EOF
+}
+
+impl_prompt() {
+  cat <<EOF
+次の実装計画に従って、リポジトリのコードを実装してください。
+
+計画 ($plan_path):
+<plan>
+$plan_text
+</plan>
+
+進め方:
+- 手順を順に実行し、変更したらテストや検証コマンドを実行して確認する
+- 計画と現状が食い違う場合は最小限の判断で進める
+- git commit / git push はしない
+- 最後に変更したファイルと検証結果を短くまとめる
+EOF
+  if [ -n "$task" ]; then
+    printf '\n追加の指示:\n%s\n' "$task"
+  fi
+}
+
+plan_path=$PLAN_OUT
+plan_text=
+if [ -n "$FROM_PLAN" ]; then
+  [ -f "$FROM_PLAN" ] || die "計画ファイルが無い: $FROM_PLAN"
+  plan_path=$(readlink -f "$FROM_PLAN")
+  plan_text=$(cat "$plan_path")
+else
+  if [ -z "$plan_path" ]; then
+    mkdir -p "$PLAN_DIR"
+    plan_path="$PLAN_DIR/$(date +%Y%m%d-%H%M%S)-$(basename "$root").md"
+  else
+    mkdir -p "$(dirname "$plan_path")"
+    plan_path=$(readlink -f "$plan_path")
+  fi
+  echo "[plan] planner: ${PLANNER:-config.toml の既定} / effort=${PLAN_EFFORT:-なし}" >&2
+  build_route "$PLANNER"
+  prompt=$(plan_prompt)
+  effort_args=()
+  [ -n "$PLAN_EFFORT" ] && effort_args=(--effort "$PLAN_EFFORT")
+  if ! run_jcode plan "$PLAN_TIMEOUT" "$tmp/plan.json" "$tmp/plan.err" \
+    "${ROUTE_ARGS[@]}" --tools "$PLANNER_TOOLS" \
+    run "${effort_args[@]}" --json "$prompt"; then
+    # effort はモデル/プロファイル依存。未対応なら effort を外して 1 回だけ再試行する。
+    if [ ${#effort_args[@]} -gt 0 ] && grep -q "Reasoning effort is not supported" "$tmp/plan.err"; then
+      echo "[plan] このモデルは effort 未対応なので effort なしで再実行する" >&2
+      run_jcode plan "$PLAN_TIMEOUT" "$tmp/plan.json" "$tmp/plan.err" \
+        "${ROUTE_ARGS[@]}" --tools "$PLANNER_TOOLS" \
+        run --json "$prompt" || exit 3
+    else
+      exit 3
+    fi
+  fi
+  plan_text=$(jq -r '.text // ""' "$tmp/plan.json" | strip_router_banner)
+  if [ -z "$plan_text" ]; then
+    echo "[plan] planner が空の計画を返した" >&2
+    exit 3
+  fi
+  printf '%s\n' "$plan_text" > "$plan_path"
+  echo "[plan] $(describe_result "$tmp/plan.json")" >&2
+  echo "[plan] 保存: $plan_path" >&2
+  if [ "$PLAN_ONLY" = 1 ]; then
+    echo "$plan_path"
+    exit 0
+  fi
+fi
+
+echo "[impl] implementer: $IMPLEMENTER" >&2
+build_route "$IMPLEMENTER"
+prompt=$(impl_prompt)
+run_jcode impl "$IMPL_TIMEOUT" "$tmp/impl.json" "$tmp/impl.err" \
+  "${ROUTE_ARGS[@]}" run --json "$prompt" || {
+  echo "[impl] 計画は残っている: $plan_path (再実行: --from-plan $plan_path)" >&2
+  exit 4
+}
+echo "[impl] $(describe_result "$tmp/impl.json")" >&2
+jq -r '.text // ""' "$tmp/impl.json"

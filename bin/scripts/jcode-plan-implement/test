@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+# jcode-plan-implement の分岐 (planner/implementer の引数、計画の保存、失敗時の
+# 扱い) を検査する。jcode はスタブに差し替えるので、モデルは呼ばれない。
+# 書き込みは mktemp で作ったディレクトリの中だけ。
+#
+#   bin/scripts/jcode-plan-implement/test
+set -euo pipefail
+
+script="$(dirname "$(readlink -f "$0")")/jcode-plan-implement"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/bin" "$work/repo" "$work/plans" "$work/stub"
+
+cat >"$work/config.toml" <<'EOF'
+[provider]
+default_model = "claude-oauth@claude-otter:claude-opus-5-6"
+
+[providers.weave]
+type = "open-ai-compatible"
+default_model = "auto"
+EOF
+
+# jcode のスタブ。呼び出しごとに args.N / flat.N を書き、プロンプトの種類で
+# 返す JSON を変える。STUB_FAIL_PLANNER / STUB_FAIL_IMPL で失敗を再現する。
+cat >"$work/bin/jcode" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+n=$(($(cat "$STUB_DIR/count" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$STUB_DIR/count"
+{
+  for a in "$@"; do
+    printf '%s\n' "---"
+    printf '%s\n' "$a"
+  done
+} >"$STUB_DIR/args.$n"
+printf '%s\n' "$*" >"$STUB_DIR/flat.$n"
+
+if [ -n "${STUB_EFFORT_UNSUPPORTED:-}" ] && [[ "$*" == *"--effort"* ]]; then
+  echo 'Error: Could not set reasoning effort to "high"' >&2
+  echo '    Reasoning effort is not supported by the current model/profile.' >&2
+  exit 1
+fi
+
+msg="${!#}"
+if [[ "$msg" == *"実装計画だけを立てる"* ]]; then
+  [ -z "${STUB_FAIL_PLANNER:-}" ] || { echo "Error: planner stub failed" >&2; exit 1; }
+  printf '%s\n' '{"provider":"stub-planner","model":"strong-1","text":"✦ **Weave Router** → x · banner\n\n# 実装計画\n\n1. hello.txt を作る\n","run_usage":{"prompt_tokens":10,"output_tokens":5}}'
+else
+  [ -z "${STUB_FAIL_IMPL:-}" ] || { echo "Error: impl stub failed" >&2; exit 1; }
+  printf '%s\n' '{"provider":"stub-impl","model":"cheap-1","text":"実装しました\n","run_usage":{"prompt_tokens":20,"output_tokens":7}}'
+fi
+EOF
+chmod +x "$work/bin/jcode"
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+contains() {
+  grep -qF -- "$2" "$1" || fail "$1 に '$2' が無い"
+}
+has_arg() {
+  grep -qx -- "$2" "$1" || fail "$1 に引数 '$2' が無い"
+}
+lacks() {
+  if grep -qF -- "$2" "$1"; then fail "$1 に '$2' があってはいけない"; fi
+}
+calls() {
+  cat "$work/stub/count" 2>/dev/null || echo 0
+}
+reset_stub() {
+  rm -f "$work/stub"/count "$work/stub"/args.* "$work/stub"/flat.*
+  rm -f "$work/plans"/*.md
+}
+
+# 共通の環境でスクリプトを実行する。
+run_plan() {
+  (cd "$work/repo" && \
+    PATH="$work/bin:$PATH" \
+    STUB_DIR="$work/stub" \
+    JCODE_CONFIG_TOML="$work/config.toml" \
+    JCODE_PLAN_DIR="$work/plans" \
+    "$script" "$@")
+}
+
+# 1. 既定の流れ: planner (read-only) -> 計画保存 -> implementer (full tools)
+reset_stub
+out=$(run_plan "hello を作って" 2>"$work/err1")
+[ "$(calls)" = 2 ] || fail "2 回呼ばれるはずが $(calls) 回"
+contains "$work/stub/flat.1" "--quiet"
+contains "$work/stub/flat.1" "--no-update"
+contains "$work/stub/flat.1" "--no-selfdev"
+has_arg "$work/stub/args.1" "$work/repo"
+contains "$work/stub/flat.1" "--tools read,agentgrep,webfetch,websearch"
+contains "$work/stub/flat.1" "run --effort high --json"
+contains "$work/stub/flat.1" "hello を作って"
+lacks "$work/stub/flat.1" "--provider-profile"
+lacks "$work/stub/flat.1" "-p "
+
+contains "$work/stub/flat.2" "-p fireworks"
+contains "$work/stub/flat.2" "--model accounts/fireworks/models/deepseek-v4p1-flash"
+contains "$work/stub/flat.2" "run --json"
+lacks "$work/stub/flat.2" "--tools"
+contains "$work/stub/flat.2" "1. hello.txt を作る"
+
+plan=$(ls "$work/plans"/*.md)
+contains "$plan" "# 実装計画"
+contains "$plan" "1. hello.txt を作る"
+lacks "$plan" "Weave Router"
+contains "$work/stub/flat.2" "$plan"
+
+[ "$out" = "実装しました" ] || fail "stdout が implementer の結果ではない: $out"
+contains "$work/err1" "[plan] 保存: $plan"
+contains "$work/err1" "stub-planner / strong-1"
+
+# 2. --plan-only: planner だけ呼んで計画パスを stdout に出す
+reset_stub
+out=$(run_plan --plan-only "タスク" 2>"$work/err2")
+[ "$(calls)" = 1 ] || fail "--plan-only で planner 以外が呼ばれた ($(calls) 回)"
+plan=$(ls "$work/plans"/*.md)
+[ "$out" = "$plan" ] || fail "--plan-only の stdout が計画パスではない: $out"
+
+# 3. --from-plan: 既存の計画から implementer だけ呼ぶ
+reset_stub
+printf '# 既存計画\n\n1. これをやる\n' >"$work/existing.md"
+out=$(run_plan --from-plan "$work/existing.md" "追加の指示あり" 2>"$work/err3")
+[ "$(calls)" = 1 ] || fail "--from-plan で planner が呼ばれた ($(calls) 回)"
+lacks "$work/stub/flat.1" "--tools"
+contains "$work/stub/flat.1" "1. これをやる"
+contains "$work/stub/flat.1" "追加の指示あり"
+contains "$work/stub/flat.1" "$work/existing.md"
+
+# 4. route の解釈: profile は --provider-profile、それ以外は -p
+reset_stub
+out=$(run_plan --planner claude:claude-opus-5-6 \
+  --implementer weave:z-ai/glm-5.3-flash "タスク" 2>"$work/err4")
+contains "$work/stub/flat.1" "-p claude"
+contains "$work/stub/flat.1" "--model claude-opus-5-6"
+contains "$work/stub/flat.2" "--provider-profile weave"
+contains "$work/stub/flat.2" "--model z-ai/glm-5.3-flash"
+
+# 5. --effort の上書き
+reset_stub
+out=$(run_plan --effort medium "タスク" 2>"$work/err5")
+contains "$work/stub/flat.1" "run --effort medium --json"
+
+# 5b. --effort "" なら --effort を付けない
+reset_stub
+out=$(run_plan --effort "" "タスク" 2>"$work/err5b")
+lacks "$work/stub/flat.1" "--effort"
+contains "$work/stub/flat.1" "run --json"
+
+# 5c. effort 未対応のモデルなら effort を外して 1 回だけ再試行する
+reset_stub
+status=0
+STUB_EFFORT_UNSUPPORTED=1 run_plan --plan-only "タスク" >"$work/out5c" 2>"$work/err5c" || status=$?
+[ "$status" = 0 ] || fail "effort 再試行で成功するはずが exit $status"
+[ "$(calls)" = 2 ] || fail "effort 再試行が 1 回ではない ($(calls) 回)"
+contains "$work/stub/flat.1" "--effort high"
+lacks "$work/stub/flat.2" "--effort"
+contains "$work/err5c" "effort なしで再実行"
+
+# 6. planner の失敗: implementer を呼ばず、計画ファイルも作らない
+reset_stub
+status=0
+STUB_FAIL_PLANNER=1 run_plan "タスク" >"$work/out6" 2>"$work/err6" || status=$?
+[ "$status" = 3 ] || fail "planner 失敗の exit が 3 ではない: $status"
+[ "$(calls)" = 1 ] || fail "planner 失敗後に implementer が呼ばれた"
+[ -z "$(ls "$work/plans"/*.md 2>/dev/null || true)" ] || fail "planner 失敗なのに計画が保存された"
+contains "$work/err6" "planner stub failed"
+lacks "$work/err6" "空の計画"
+
+# 7. implementer の失敗: 計画は残り、再実行のコマンドが案内される
+reset_stub
+status=0
+STUB_FAIL_IMPL=1 run_plan "タスク" >"$work/out7" 2>"$work/err7" || status=$?
+[ "$status" = 4 ] || fail "implementer 失敗の exit が 4 ではない: $status"
+plan=$(ls "$work/plans"/*.md)
+contains "$work/err7" "--from-plan $plan"
+contains "$work/err7" "impl stub failed"
+
+# 8. 引数の誤り
+reset_stub
+status=0
+run_plan >"$work/out8" 2>"$work/err8" || status=$?
+[ "$status" = 2 ] || fail "タスク無しの exit が 2 ではない: $status"
+[ "$(calls)" = 0 ] || fail "引数エラーなのに jcode が呼ばれた"
+contains "$work/err8" "タスクを指定するか"
+
+reset_stub
+status=0
+run_plan --from-plan "$work/nope.md" >"$work/out9" 2>"$work/err9" || status=$?
+[ "$status" = 2 ] || fail "計画ファイル不在の exit が 2 ではない: $status"
+contains "$work/err9" "計画ファイルが無い"
+
+reset_stub
+status=0
+run_plan --from-plan "$work/existing.md" --plan-only >"$work/out10" 2>"$work/err10" || status=$?
+[ "$status" = 2 ] || fail "--from-plan + --plan-only の exit が 2 ではない: $status"
+contains "$work/err10" "同時に使えない"
+
+# 9. 未知のオプションと --help
+status=0
+run_plan --bogus "タスク" >"$work/out11" 2>"$work/err11" || status=$?
+[ "$status" = 2 ] || fail "未知オプションの exit が 2 ではない: $status"
+contains "$work/err11" "未知のオプション"
+
+status=0
+run_plan --help >"$work/out12" 2>"$work/err12" || status=$?
+[ "$status" = 0 ] || fail "--help の exit が 0 ではない: $status"
+contains "$work/out12" "jcode-plan-implement:"
+
+# 10. git リポジトリのサブディレクトリから呼ぶとリポジトリルートが -C になる
+reset_stub
+git -C "$work/repo" init -q
+mkdir -p "$work/repo/sub/dir"
+out=$(cd "$work/repo/sub/dir" && \
+  PATH="$work/bin:$PATH" STUB_DIR="$work/stub" \
+  JCODE_CONFIG_TOML="$work/config.toml" JCODE_PLAN_DIR="$work/plans" \
+  "$script" "タスク" 2>"$work/err13")
+contains "$work/stub/flat.1" "-C $work/repo"
+contains "$work/stub/flat.2" "-C $work/repo"
+has_arg "$work/stub/args.1" "$work/repo"
+has_arg "$work/stub/args.2" "$work/repo"
+
+echo "ok"

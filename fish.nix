@@ -37,6 +37,7 @@
     # fish_add_path $HOME/.bin/scripts/pywalfish_add_path
     # fish_add_path $HOME/.bin/scripts/life
     fish_add_path $HOME/.bin/scripts/ghq-attach
+    fish_add_path $HOME/.bin/scripts/jcode-plan-implement
 
     fish_add_path "$HOME/.moon/bin"
 

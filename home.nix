@@ -657,6 +657,13 @@ rec {
       ".bin/scripts/artifact-publish" = {
         source = (symlink /${dotfiles}/bin/scripts/artifact-publish);
       };
+      # 高性能モデルで実装計画を立て、安価なモデルで実装する 2 段階の jcode 実行。
+      # 実体は bin/scripts/jcode-plan-implement/ (test も同じディレクトリ)。
+      # PATH には home.sessionPath の "$HOME/.bin/scripts/jcode-plan-implement" で通す。
+      ".bin/scripts/jcode-plan-implement" = {
+        source = (symlink /${dotfiles}/bin/scripts/jcode-plan-implement);
+        recursive = true;
+      };
 
       # ========== SKK ==========
       ".skk-dict/SKK-JISYO.L".source = "${pkgs.skkDictionaries.l}/share/skk/SKK-JISYO.L";
@@ -1028,6 +1035,7 @@ rec {
     "$HOME/.bin/scripts/life"
     "$HOME/.bin/scripts/ime"
     "$HOME/.bin/scripts/ghq-attach"
+    "$HOME/.bin/scripts/jcode-plan-implement"
     "$HOME/.bin/scripts"
     "$HOME/.npm-global/bin"
     "$HOME/go/bin"
