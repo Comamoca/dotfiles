@@ -82,12 +82,30 @@ in
     ./cliproxyapi.nix
     # OmniRoute (rootless docker, port 20128)。
     ./omniroute.nix
+    # Ollama サーバー (coma の user service, 127.0.0.1:11434)。pi の ollama provider が使う。
+    ./ollama.nix
     # glanty 用 VM サンドボックス (microvm.nix)。
     ./microvm.nix
     # Playwright MCP + headless Chromium (AI agent 向けブラウザ, port 8931)。
     ./browser.nix
     # X の Web Push 通知で @Comamoca_ を監視 (angelic-angel + tweet-sink)。
     ./angelic-angel.nix
+    # OwnTracks の位置情報受信 (mosquitto 1883 は tailscale0 のみ、Web UI は tailscale serve の HTTPS)。
+    ./owntracks.nix
+    # メトリクスとログを comabook (VictoriaMetrics / VictoriaLogs) へ出す。
+    ./observability.nix
+    # Hister (閲覧履歴検索)。127.0.0.1:4433 を tailscale serve の HTTPS で tailnet に出す。
+    ./hister.nix
+    # エージェントの成果物 (HTML 等) の静的配信。127.0.0.1:8090 を
+    # cloudflared-tunnel 経由で artifacts.comamoca.dev (Cloudflare Access 付き) に出す。
+    ./artifacts.nix
+    # glanty の notes (md/org → HTML) と送られた HTML を artifacts.comamoca.dev/glanty/ に出す。
+    ./notes.nix
+    # herdr のヘッドレスサーバー (coma の user service)。SSH 越しに attach する。
+    ./herdr.nix
+    # Nostr リレー tasuki。127.0.0.1:7777 を cloudflared-tunnel 経由で
+    # relay.comamoca.dev (Access なし) に出す。
+    ./tasuki.nix
   ];
 
   # RK3588S は mainline Linux で動く。ベンダーカーネル (6.1) ではなく
@@ -231,6 +249,7 @@ in
     networkmanager
     gh
     llm-agents.opencode
+    llm-agents.jcode
     llm-agents.fx
     btop
     pciutils
