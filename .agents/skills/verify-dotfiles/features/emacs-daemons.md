@@ -13,7 +13,7 @@ INIT_DIR="/tmp/emacsd-${NAME}"
 exec .../emacs --fg-daemon="${NAME}" --init-directory=... --eval "(load ...init-loader.el)"
 ```
 
-so the unit name *is* the server name, the socket is
+so the unit name _is_ the server name, the socket is
 `/run/user/$(id -u)/emacs/<name>`, and `emacsclient -s <name>` selects it.
 
 `AGENTS.md` and the `emacsclient-driven-elisp` skill add a policy on top: agents
@@ -25,23 +25,23 @@ evaluate elisp **only** against the `coding` daemon, never `main`.
   (`ExecStart=/nix/store/<hash>-emacs-daemon %I`).
 - `emacs@coding.service` is installed via the generation and enabled, and
   `FragmentPath` points through `~/.config/systemd/user/`.
-- The running instance uses the wrapper *from the generation*
-  (`…-emacs-daemon`, the same hash the template names).
+- The running instance uses the wrapper _from the generation_ (`…-emacs-daemon`,
+  the same hash the template names).
 - The socket exists and the daemon answers (`/run/user/1000/emacs/coding`,
   `emacsclient -s coding -e emacs-version`).
 - The daemon's init directory is the per-instance `/tmp/emacsd-<name>`, so
   instances cannot clash.
-- `main` and `canary` are alive but are not for agent use — the policy is part of
-  the observable surface only as "do not touch", not as a check.
+- `main` and `canary` are alive but are not for agent use — the policy is part
+  of the observable surface only as "do not touch", not as a check.
 
 ## How to get to it (user POV)
 
 The user runs `emacs` (which talks to the `main` daemon via `emacsclient`), or
-`systemctl --user restart emacs@coding` after changing `emacs.nix` /
-`emacs.d/`. A coding agent's entry point is `emacsclient -s coding -e '...'`.
-Symptoms the user reports map straight onto sub-features above: "editing doesn't
-stick" → wrong daemon; "`emacsclient` hangs" → socket missing or daemon dead;
-"changes need a restart" → the wrapper still points at the old generation.
+`systemctl --user restart emacs@coding` after changing `emacs.nix` / `emacs.d/`.
+A coding agent's entry point is `emacsclient -s coding -e '...'`. Symptoms the
+user reports map straight onto sub-features above: "editing doesn't stick" →
+wrong daemon; "`emacsclient` hangs" → socket missing or daemon dead; "changes
+need a restart" → the wrapper still points at the old generation.
 
 ## Driving it with emacsclient + systemctl --user
 
@@ -82,12 +82,12 @@ Evidence files: `24-emacs-daemon.txt` in
 ## Gotchas
 
 - **`emacsclient -s coding -e '(server-name)'` fails** with "Symbol's function
-  definition is void: server-name" — `server-name` is a *variable*, not a
-  function. Use `(symbol-value 'server-name)` or just ask for
-  `emacs-version` / `(length (frame-list))`.
+  definition is void: server-name" — `server-name` is a _variable_, not a
+  function. Use `(symbol-value 'server-name)` or just ask for `emacs-version` /
+  `(length (frame-list))`.
 - **The wrapper script path in the unit is the generation's**, so after a
-  `home.nix` change that alters `emacs-daemon-script`, the *installed* unit still
-  names the old hash until a switch. Comparing
+  `home.nix` change that alters `emacs-daemon-script`, the _installed_ unit
+  still names the old hash until a switch. Comparing
   `grep ExecStart ~/.config/systemd/user/emacs@coding.service` with the
   generation's template is how you show that split honestly.
 - **The `main` daemon's unit is `emacs-main.service`** (hand-placed, outside
@@ -101,12 +101,13 @@ Evidence files: `24-emacs-daemon.txt` in
   (that kills the user's session); stopping the looping loser only ends the
   restarts.
 - **`emacs@canary` is not `emacs@canary.service`'s only name.** The catalog may
-  also list `emacs@graphical-session` in older docs (the `emacsclient-driven-elisp`
-  skill documents it); on this machine `list-units 'emacs@*'` shows exactly
-  `emacs@canary`, `emacs@coding`, `emacs@main`. Trust the live list over the doc.
+  also list `emacs@graphical-session` in older docs (the
+  `emacsclient-driven-elisp` skill documents it); on this machine
+  `list-units 'emacs@*'` shows exactly `emacs@canary`, `emacs@coding`,
+  `emacs@main`. Trust the live list over the doc.
 - **Starting a standalone `emacs` for evaluation is forbidden** and also useless
-  here: it would not use `/tmp/emacsd-<name>` and would not be observable through
-  the unit. Do not do it as a "quick check".
+  here: it would not use `/tmp/emacsd-<name>` and would not be observable
+  through the unit. Do not do it as a "quick check".
 - **The wrapper's `INIT_DIR` is only expandable at runtime.** `grep 'INIT_DIR'`
   on the wrapper shows `/tmp/emacsd-${NAME}` literally. To see the expansion,
   read the running process:
