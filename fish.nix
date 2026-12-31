@@ -179,7 +179,13 @@
     # export PYTHONPATH=/home/coma/bundler/bundler/lib
     export GOPATH=$HOME/go
 
+    # cc  : Claude Code を Claude Pro サブスク (OAuth) で起動
+    # cco : Claude Code を OmniRoute ゲートウェイ経由で起動
+    #       (ルーティングは ~/.claude/omniroute.settings.json の --settings レイヤ。
+    #        ~/.claude/settings.json 側に base URL / apiKeyHelper を戻すと
+    #        サブスクが使えなくなるので、そちらには置かない)
     abbr --add cc claude
+    abbr --add cco 'claude --settings $HOME/.claude/omniroute.settings.json'
     abbr --add e $EDITOR
     abbr --add a emacsclient -s main -c
     # oc は systemd 常駐の OpenCode Server へ接続する関数に移行
