@@ -285,6 +285,9 @@ in
 
   environment.systemPackages = with pkgs; [
     vim
+    # flake の入力に git+https (gleam2nix, hinoto など) があるので、ホストに git が
+    # 無いと nixos-rebuild の評価中に取得できず失敗する。
+    git
     networkmanager
     gh
     llm-agents.opencode
