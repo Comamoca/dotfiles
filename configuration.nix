@@ -284,6 +284,16 @@ in
   # niriがDRMデバイスに早期アクセスできるよう、initrd段階でi915モジュールをロードする。
   # これにより、ディスプレイのホットプラグ検出が安定する。
   boot.initrd.kernelModules = [ "i915" ];
+
+  # 圧縮スワップ。ディスク側 (/dev/nvme0n1p3) の swap は優先度 -2 のまま残し、
+  # zram を優先度 5 (既定) で先に使う。RAM 23Gi に対して 50% を zram に割り当てる。
+  # 以前は素のディスク swap だけで 19Gi 以上書き込んでいたので、まずここで圧縮して受ける。
+  zramSwap = {
+    enable = true;
+    memoryPercent = 50;
+    algorithm = "zstd";
+  };
+
   # NOTE: 2/9 ビルドに失敗した
   # boot.kernelPackages = pkgs.linuxPackages_cachyos;
 
