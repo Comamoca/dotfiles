@@ -357,6 +357,7 @@
             #   disko.devices.disk.main.imageSize = "10G";
             # })
             ./configuration.nix
+            ./comabook/observability.nix
             chaotic.nixosModules.nyx-cache
             # NOTE: nyx-overlay disabled due to replaceStdenv incompatibility with current nixpkgs
             # Re-enable when chaotic-nyx is updated

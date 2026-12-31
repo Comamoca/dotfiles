@@ -4,7 +4,7 @@
 #                                        tailnet 越しに 30 秒ごとに取りに行く。180 日保存。
 #   - VictoriaLogs (:9428)               orangepi5 の fluent-bit が journal を送ってくる。60 日 / 10GiB まで。
 #                                        firewall は tailscale0 を信頼しているので、tailnet からだけ届く。
-#   - Grafana (:3000, tailnet のみ)      上の 2 つをデータソースにし、glanty のダッシュボードを置く。
+#   - Grafana (:10300, tailnet のみ)     上の 2 つをデータソースにし、glanty のダッシュボードを置く。
 #                                        匿名で閲覧と Explore ができる。設定の変更は admin でログインする。
 #
 # comabook 自身のサービスも同じ所に溜める (ダッシュボードは services-dashboard.nix)。
@@ -14,9 +14,9 @@
 #   - node_exporter (127.0.0.1:9100)    ホストのメトリクスと、上のファイル (textfile collector)。
 #   - fluent-bit                         comabook の journal のうち warning 以上を VictoriaLogs に送る。
 #
-# 見る: http://100.71.62.7:3000/d/glanty (Android など tailnet の端末からも)。
-#       http://100.71.62.7:3000/d/comabook-services (comabook のサービス)。
-# comabook 上なら http://127.0.0.1:3000/d/glanty 。どちらの DB にも comabook 上で素の UI がある:
+# 見る: http://100.71.62.7:10300/d/glanty (Android など tailnet の端末からも)。
+#       http://100.71.62.7:10300/d/comabook-services (comabook のサービス)。
+# comabook 上なら http://127.0.0.1:10300/d/glanty 。どちらの DB にも comabook 上で素の UI がある:
 #   http://127.0.0.1:8428/vmui (メトリクス)、http://127.0.0.1:9428/select/vmui (ログ)。
 # ログの例 (LogsQL):
 #   glanty_event:turn_finished stop:turn_limit
@@ -95,8 +95,8 @@ in
       # tailnet アドレスに bind しないのは、tailscaled より先に起動すると listen に失敗するから。
       server = {
         http_addr = "0.0.0.0";
-        http_port = 3000;
-        root_url = "http://${comabook}:3000/";
+        http_port = 10300;
+        root_url = "http://${comabook}:10300/";
       };
       # 届くのは tailnet の自分の端末だけなので、閲覧は匿名で通す。
       "auth.anonymous" = {
