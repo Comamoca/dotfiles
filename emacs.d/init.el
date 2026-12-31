@@ -251,6 +251,13 @@ Do nothing at the beginning of a line, so lines are never joined."
 ;; ロード直後に自分で有効にする。
 (leaf which-key
   :require t
+  :init
+  ;; 既定の 1.0 秒だと hydra に比べて表示が遅く感じるので短くする。0 は不具合の
+  ;; 報告があり非推奨。ロード時に `which-key-echo-keystrokes' の計算にも使われる
+  ;; ので `:init' に置く。
+  (setq which-key-idle-delay 0.2)
+  ;; 一度表示したあと、続きのキーの候補はほぼ待たずに出す。
+  (setq which-key-idle-secondary-delay 0.05)
   :config
   (which-key-mode 1))
 
