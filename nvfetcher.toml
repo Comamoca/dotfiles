@@ -51,6 +51,12 @@ fetch.url = "https://raw.githubusercontent.com/dataphract/kdl-ts-mode/$ver/kdl-t
 src.git = "https://github.com/quint-co/quint"
 fetch.url = "https://raw.githubusercontent.com/quint-co/quint/$ver/editor-plugins/emacs/quint-mode.el"
 
+# richmd-mode (Markdown を GitHub 風に表示するマイナーモード)
+# リポジトリ同梱のテストは cort を要求するので、本体の 1 ファイルだけを取得する。
+[richmd-mode]
+src.git = "https://github.com/conao3/richmd-mode.el"
+fetch.url = "https://raw.githubusercontent.com/conao3/richmd-mode.el/$ver/richmd-mode.el"
+
 [slite]
 src.git = "https://github.com/tdrhq/slite"
 fetch.url = "https://raw.githubusercontent.com/tdrhq/slite/$ver/slite.el"

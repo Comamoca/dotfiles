@@ -2203,6 +2203,22 @@ Forces re-root even if treemacs was already open on a different project."
 (leaf md-mode
   :commands md-mode)
 
+;; richmd-mode: Markdown を GitHub 風に表示するマイナーモード (conao3/richmd-mode.el)
+;; .md は実際には markdown-ts-mode で開く。markdown-ts-mode は markdown-mode の
+;; 派生ではないので、両方の hook に登録する
+;; (gfm-mode は markdown-mode の派生なので markdown-mode-hook で足りる)。
+;; 生の記法に戻すときは M-x richmd-mode で切り替える。
+(defun my/richmd-mode-maybe ()
+  "Enable `richmd-mode' unless the current buffer is internal.
+Org fontifies Markdown source blocks in a hidden buffer that also runs
+the major mode hooks, where overlays are useless."
+  (unless (string-prefix-p " " (buffer-name))
+    (richmd-mode 1)))
+
+(leaf richmd-mode
+  :commands richmd-mode
+  :hook ((markdown-mode-hook markdown-ts-mode-hook) . my/richmd-mode-maybe))
+
 ;; leaf の :hook がパッケージロード済み時に確実に効かないため直接登録する。
 ;; markdown-ts-mode は markdown-mode から派生していないため両方に登録する。
 (defun my/blog-markdown-capf-setup ()

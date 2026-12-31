@@ -236,6 +236,13 @@ let
     buildInputs = with pkgs.emacsPackages; [ ];
   };
 
+  richmd-mode = pkgs.emacsPackages.trivialBuild {
+    pname = "richmd-mode";
+    version = "main";
+    src = sources.richmd-mode.src;
+    buildInputs = with pkgs.emacsPackages; [ ];
+  };
+
   slite = pkgs.emacsPackages.trivialBuild {
     pname = "slite";
     version = "main";
@@ -766,6 +773,7 @@ in
     copilot
     kdl-ts-mode
     quint-mode
+    richmd-mode
     dotnet
     web-mode
     sharper

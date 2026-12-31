@@ -1064,6 +1064,21 @@
         },
         "version": "latest"
     },
+    "richmd-mode": {
+        "cargoLock": null,
+        "date": "2026-12-28",
+        "extract": null,
+        "name": "richmd-mode",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "name": null,
+            "sha256": "sha256-c2J1xCam3O4em8xPOseIm2rjm0ZZiEKwJYflDijQb68=",
+            "type": "url",
+            "url": "https://raw.githubusercontent.com/conao3/richmd-mode.el/1b42cab59a000f71f0e889f80481f347312cc301/richmd-mode.el"
+        },
+        "version": "1b42cab59a000f71f0e889f80481f347312cc301"
+    },
     "ruby-ts-mode": {
         "cargoLock": null,
         "date": "2023-01-01",

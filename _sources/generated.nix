@@ -637,6 +637,15 @@
       sha256 = "sha256-MkcqNSZEPoX2C4xc0+RgZpm1C+1u0q60xRgbFNVSpgI=";
     };
   };
+  richmd-mode = {
+    pname = "richmd-mode";
+    version = "1b42cab59a000f71f0e889f80481f347312cc301";
+    src = fetchurl {
+      url = "https://raw.githubusercontent.com/conao3/richmd-mode.el/1b42cab59a000f71f0e889f80481f347312cc301/richmd-mode.el";
+      sha256 = "sha256-c2J1xCam3O4em8xPOseIm2rjm0ZZiEKwJYflDijQb68=";
+    };
+    date = "2026-12-28";
+  };
   ruby-ts-mode = {
     pname = "ruby-ts-mode";
     version = "85bb2f678d37e0f3ad8f69596ba5a4694ef823e5";
