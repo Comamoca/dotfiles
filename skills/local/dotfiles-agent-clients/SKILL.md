@@ -144,10 +144,8 @@ jcode で高性能モデルに実装計画を立てさせ、安価なモデル�
 コマンド (headless 版) がある (`docs/jcode-plan-implement.md`、skill
 `jcode-plan-implement`)。会話内のほうは `~/.jcode/config.toml` の `[agents]` に
 `swarm_model_selection = true` と `swarm_model_allowlist` (route の完全一致) が
-要る。設定したら `jcode --no-update server reload --force` で共有デーモンに
-読み直させる。シェル版の planner は未指定なら jcode の
+要る。変更はデーモンが検知して読み直すので reload は要らない。
+シェル版の planner は未指定なら jcode の
 `[provider] default_model` をそのまま使う。implementer の既定は
-`fireworks:accounts/fireworks/models/deepseek-v4p1-flash` (weave router は
-2026-12-31 に昇格先が壊れていて implementer が失敗したので直の provider に
-した。weave を使うときは `--implementer weave:deepseek/deepseek-v4.1-flash` の
-ように明示する)。
+`omniroute:auto/coding:cheap` (2026-12-31 に、直の Fireworks は月間上限、weave は
+昇格先の cooling down で失敗したため)。

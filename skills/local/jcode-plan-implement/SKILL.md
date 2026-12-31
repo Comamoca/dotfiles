@@ -12,14 +12,14 @@ swarm ワーカーに任せる。
 ## 前提: config.toml
 
 `~/.jcode/config.toml` の `[agents]` に次が要る (`swarm` ツールの `spawn` に
-`model` パラメータが出る)。共有デーモンは起動時にしか config を読まないので、
-変えたら `jcode --no-update server reload --force` で読み直す。
+`model` パラメータが出る)。変更はデーモンが検知して読み直すので、reload は
+要らない。
 
 ```toml
 [agents]
 swarm_model_selection = true
 swarm_model_allowlist = [
-  "fireworks:accounts/fireworks/models/deepseek-v4p1-flash",
+  "omniroute:auto/coding:cheap",
   "weave:deepseek/deepseek-v4.1-flash",
 ]
 ```
@@ -36,8 +36,7 @@ swarm_model_allowlist = [
      (会話が長引くだけなので、計画と検証は手順 3 の範囲で終える)。
 2. `swarm` ツールの `action=spawn` でワーカーを 1 つ起動する。
    - `label`: `impl` などの短い名前
-   - `model`: `fireworks:accounts/fireworks/models/deepseek-v4p1-flash`
-     (allowlist にある他の安価モデルでもよい。既定の安価モデルはこれ)
+   - `model`: `omniroute:auto/coding:cheap` (既定の安価モデル)
    - `tasks`: 計画の手順 (todo レーンとしてワーカーに渡る)
    - `prompt`: 計画ファイルのパス、計画全文、進め方 (手順どおり実装し、テストや
      検証コマンドを実行して確認する。git commit / git push はしない。`wt` や
@@ -45,7 +44,21 @@ swarm_model_allowlist = [
 3. `swarm` の `action=await_members` で完了を待つ。ワーカーの最終出力は
    自動でこのセッションに届く。計画の検証コマンドを 1 回実行して確認し、
    追加のレビューワークフロー (takt など) は回さない。
-4. 結果を短く報告する (計画ファイルのパス、変更ファイル、検証結果)。
+   - ワーカーが `failed` になり、ファイルが変わっていなければ、ワーカーを
+     起動し直さず、保存した計画をシェル版に渡す。bash ツールのバックグラウンドで
+     実行して待つ。ユーザーには尋ねない。
+
+     ```sh
+     jcode-plan-implement -C <repo> --from-plan <計画ファイル>
+     ```
+
+     デーモンは OpenAI 互換プロバイダの失敗を 1 つの枠で記録するらしく、
+     どこかのセッションで fireworks が 429 になると、omniroute や weave の
+     ワーカーも送信前に失敗する。シェル版は別プロセスなので影響を受けない。
+   - シェル版も失敗したら、このセッションで実装を肩代わりせず、計画のパスと
+     エラーを報告して終わる。
+4. 結果を短く報告する (計画ファイルのパス、変更ファイル、検証結果、
+   シェル版に切り替えたかどうか)。
 
 ## `model` パラメータが無いとき
 

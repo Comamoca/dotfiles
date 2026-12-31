@@ -15,6 +15,9 @@ cat >"$work/config.toml" <<'EOF'
 [provider]
 default_model = "claude-oauth@claude-otter:claude-opus-5-6"
 
+[providers.omniroute]
+type = "open-ai-compatible"
+
 [providers.weave]
 type = "open-ai-compatible"
 default_model = "auto"
@@ -97,8 +100,8 @@ contains "$work/stub/flat.1" "hello を作って"
 lacks "$work/stub/flat.1" "--provider-profile"
 lacks "$work/stub/flat.1" "-p "
 
-contains "$work/stub/flat.2" "-p fireworks"
-contains "$work/stub/flat.2" "--model accounts/fireworks/models/deepseek-v4p1-flash"
+contains "$work/stub/flat.2" "--provider-profile omniroute"
+contains "$work/stub/flat.2" "--model auto/coding:cheap"
 contains "$work/stub/flat.2" "run --json"
 lacks "$work/stub/flat.2" "--tools"
 contains "$work/stub/flat.2" "1. hello.txt を作る"

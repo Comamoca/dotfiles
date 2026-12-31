@@ -17,7 +17,7 @@
 #
 # モデルの既定:
 #   planner     : jcode の config.toml の既定 (現在 claude-opus-5-6 / effort high)
-#   implementer : fireworks:accounts/fireworks/models/deepseek-v4p1-flash
+#   implementer : omniroute:auto/coding:cheap
 # 変更は --planner / --implementer か環境変数
 # (JCODE_PLAN_PLANNER / JCODE_PLAN_IMPLEMENTER) で行う。route は
 # "provider:model" 形式で、model は省略できる。provider が
@@ -26,7 +26,7 @@
 #
 # 環境変数:
 #   JCODE_PLAN_PLANNER       planner の route (既定: 空 = config.toml の既定)
-#   JCODE_PLAN_IMPLEMENTER   implementer の route (既定: fireworks:accounts/fireworks/models/deepseek-v4p1-flash)
+#   JCODE_PLAN_IMPLEMENTER   implementer の route (既定: omniroute:auto/coding:cheap)
 #   JCODE_PLAN_EFFORT        planner の effort (既定: high)
 #   JCODE_PLAN_DIR           計画の保存先 (既定: ~/.jcode/plans)
 #   JCODE_PLAN_TIMEOUT       planner の制限秒 (既定: 1800)
@@ -40,7 +40,7 @@ set -euo pipefail
 JCODE_BIN=${JCODE_PLAN_JCODE:-jcode}
 CONFIG_TOML=${JCODE_CONFIG_TOML:-$HOME/.jcode/config.toml}
 PLANNER=${JCODE_PLAN_PLANNER:-}
-IMPLEMENTER=${JCODE_PLAN_IMPLEMENTER:-fireworks:accounts/fireworks/models/deepseek-v4p1-flash}
+IMPLEMENTER=${JCODE_PLAN_IMPLEMENTER:-omniroute:auto/coding:cheap}
 PLAN_EFFORT=${JCODE_PLAN_EFFORT:-high}
 PLAN_DIR=${JCODE_PLAN_DIR:-$HOME/.jcode/plans}
 PLAN_TIMEOUT=${JCODE_PLAN_TIMEOUT:-1800}
@@ -61,7 +61,7 @@ jcode-plan-implement: 高性能モデルで計画を立て、安価なモデル�
 オプション:
   -C, --dir DIR            対象リポジトリ (既定: 現在のディレクトリ)
   --planner ROUTE          planner の provider[:model] (既定: config.toml の既定)
-  --implementer ROUTE      implementer の provider[:model] (既定: fireworks:accounts/fireworks/models/deepseek-v4p1-flash)
+  --implementer ROUTE      implementer の provider[:model] (既定: omniroute:auto/coding:cheap)
   --effort LEVEL           planner の reasoning effort (既定: high)
   --plan-only              計画を保存して終了する
   --from-plan FILE         既存の計画ファイルから実装だけ行う

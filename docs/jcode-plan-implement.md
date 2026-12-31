@@ -31,7 +31,7 @@
 [agents]
 swarm_model_selection = true
 swarm_model_allowlist = [
-  "fireworks:accounts/fireworks/models/deepseek-v4p1-flash",
+  "omniroute:auto/coding:cheap",
   "weave:deepseek/deepseek-v4.1-flash",
 ]
 ```
@@ -39,18 +39,24 @@ swarm_model_allowlist = [
 - `swarm_model_selection` は既定 `false`。`true` のときだけ、allowlist の
   route が `spawn` の `model` の enum として出る。route は完全一致
   (`provider:model`) で、bare なモデル名は provider 付き route を許可しない。
-- 共有デーモンは起動時にしか config を読まない。変えたら
-  `jcode --no-update server reload --force` で読み直す (走行中のターンは中断して
-  自動再開する)。
+- 共有デーモンは config.toml の変更を検知して読み直すので、reload は要らない
+  (ログに `CONFIG_RELOAD modified_changed=true` が出る。2026-12-31 に確認)。
 - `agents.swarm_model` (既定 `inherit`) を設定すると、model を指定しない
   ワーカーの既定モデルになる。影響が広いので、ここでは使わず spawn の `model`
   で都度指定する。
-- 安価モデルの既定は `fireworks:accounts/fireworks/models/deepseek-v4p1-flash`。
-  weave router はリクエストのモデル指定を advisory として扱い、cluster
+- 安価モデルの既定は `omniroute:auto/coding:cheap`。直の Fireworks は
+  2026-12-31 に月間上限に達した (429。リセットは 2027-01-25 00:00 UTC)。
+- ワーカーが送信前に `failed` になることがある。ログには
+  `Failover (split): skipping active provider OpenRouter` が出る。デーモンが
+  OpenAI 互換プロバイダの失敗を 1 つの枠で記録し、どこかのセッションで
+  fireworks が 429 になると omniroute や weave も飛ばすため、と推測している
+  (jcode 1.11.7)。スキルはこのとき、同じ計画をシェル版の `--from-plan` に渡す。
+  シェル版は別プロセスなので、この記録の影響を受けない。
+- weave router はリクエストのモデル指定を advisory として扱い、cluster
   スコアラーの判断で上位 tier に昇格させることがある (banner に
   `upgraded to a stronger tier`)。2026-12-31 は昇格先 `deepseek-v4-pro` が上流で
   404 / cooling down になり、implementer のプロンプトを weave 経由で送ると
-  失敗し続けた。そのため既定は直の Fireworks にしてある。weave / omniroute は
+  失敗し続けた。そのため既定にはしていない。weave / omniroute は
   rootless docker 上のコンテナなので、docker が落ちていると使えない
   (`systemctl --user is-active docker.service weave-os.service` で確認)。
 
@@ -97,7 +103,7 @@ jcode-plan-implement --from-plan ~/.jcode/plans/....md   # 既存の計画から
 | --- | --- | --- |
 | `-C, --dir DIR` | カレント | 対象リポジトリ |
 | `--planner PROVIDER[:MODEL]` | 空 (config.toml の既定) | 計画を立てるモデル |
-| `--implementer PROVIDER[:MODEL]` | `fireworks:accounts/fireworks/models/deepseek-v4p1-flash` | 実装するモデル |
+| `--implementer PROVIDER[:MODEL]` | `omniroute:auto/coding:cheap` | 実装するモデル |
 | `--effort LEVEL` | `high` | planner の reasoning effort。`""` で付けない |
 | `--plan-only` | off | 計画を保存して終了 |
 | `--from-plan FILE` | 空 | 既存の計画から実装だけ行う |
@@ -123,7 +129,8 @@ jcode-plan-implement --from-plan ~/.jcode/plans/....md   # 既存の計画から
 
 | route | 単価 / 備考 |
 | --- | --- |
-| `fireworks:accounts/fireworks/models/deepseek-v4p1-flash` (既定) | Fireworks の flash |
+| `omniroute:auto/coding:cheap` (既定) | 実体のモデルは OmniRoute が選ぶ |
+| `fireworks:accounts/fireworks/models/deepseek-v4p1-flash` | 2027-01-25 まで月間上限で使えない |
 | `weave:deepseek/deepseek-v4.1-flash` | $0.30 / $1.20 (per 1M, in/out) |
 | `weave:z-ai/glm-5.3-flash` | $0.15 / $0.50 |
 | `weave:qwen/qwen3.8-flash` | $0.15 / $0.47 |
@@ -202,3 +209,12 @@ jcode-plan-implement --planner fireworks:accounts/fireworks/models/qwen4-max "�
   319 passed / 0 failed。ただしコーディネーターがグローバル指示の
   `takt -w review` を回して 600 秒の timeout に達したので、スキルに
   `wt` / `takt` を回さない指示を足した。
+- 2026-12-31 22:13: `jcode run "/jcode-plan-implement ..."` でスラッシュ呼び出しを
+  試した。スキルは展開され計画も保存されたが、weave と fireworks のワーカーが
+  どちらも送信前に失敗した。同じ計画をシェル版の `--from-plan` に渡すと、weave は
+  `deepseek-v4-pro` の cooling down で失敗し、`omniroute:auto/coding:cheap` は
+  61 秒で実装を終えた。これをうけて既定を omniroute に変えた。
+- 2026-12-31 22:20: 既定を変えたあと、新しいリポジトリで同じスラッシュ呼び出しが
+  最後まで通った (93 秒)。`claude-opus-5-6` が計画し、omniroute のワーカーが
+  `greet.sh` の変更と `test.sh` の作成を行い、`test.sh` は全件成功。送信前の失敗は
+  数分で解消していて、シェル版への切り替えは起きなかった。
