@@ -81,6 +81,12 @@ in
       # は user scope 側で生き残る)。上流の renderSystemdUnit と同じ値。
       KillMode = "process";
     };
-    Install.WantedBy = [ "default.target" ];
+    Install = {
+      # 2027-01-01: ログイン時の自動起動をやめた (Install.WantedBy = [ ])。
+      # ユニット自体は残してあるので `systemctl --user start orca-serve` で
+      # オンデマンド起動できる。自動起動に戻すときは WantedBy に
+      # "default.target" を書く。
+      WantedBy = [ ];
+    };
   };
 }

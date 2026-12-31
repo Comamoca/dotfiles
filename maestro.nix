@@ -53,6 +53,12 @@ in
       Restart = "on-failure";
       RestartSec = 5;
     };
-    Install.WantedBy = [ "default.target" ];
+    Install = {
+      # 2027-01-01: forgejo の自動起動をやめたので maestro もやめた
+      # (Install.WantedBy = [ ])。Wants = "forgejo.service" が残っていると
+      # login 時に maestro が forgejo を引きずり上げるため、両方止める。
+      # 使うときは `systemctl --user start forgejo` してから maestro を起動する。
+      WantedBy = [ ];
+    };
   };
 }

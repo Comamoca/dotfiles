@@ -300,6 +300,12 @@ in
       # harness が tmux / 子プロセスを多く作るので上限を緩める。
       LimitNOFILE = 65536;
     };
-    Install.WantedBy = [ "default.target" ];
+    Install = {
+      # 2027-01-01: ログイン時の自動起動をやめた (Install.WantedBy = [ ])。
+      # ユニット自体は残してあるので `systemctl --user start omnigent` で
+      # オンデマンド起動できる。自動起動に戻すときは WantedBy に
+      # "default.target" を書く。
+      WantedBy = [ ];
+    };
   };
 }

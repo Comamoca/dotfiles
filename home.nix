@@ -1922,7 +1922,10 @@ rec {
       RestartSec = 5;
     };
     Install = {
-      WantedBy = [ "default.target" ];
+      # omnigent の自動起動をやめたのでトンネルも自動起動をやめた
+      # (2027-01-01, Install.WantedBy = [ ])。使うときは
+      # `systemctl --user start cloudflared-omnigent`。
+      WantedBy = [ ];
     };
   };
 
