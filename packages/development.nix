@@ -5,6 +5,7 @@ let
   efm-langserver = import ../pkgs/efm-langserver { inherit pkgs; };
   efm-license-lint = import ../pkgs/efm-license-lint { inherit pkgs; };
   ort = import ../pkgs/ort { inherit pkgs; };
+  secretlint = import ../pkgs/secretlint { inherit pkgs; };
 in
 with pkgs;
 [
@@ -31,8 +32,8 @@ with pkgs;
   efm-langserver
   luau
 
-  # Rust build cache
-  sccache
+  # Rust build cache (RUSTC_WRAPPER は home.nix、daemon は systemd.user.services.kache)
+  kache
 
   # Debug Adapter Protocol
   (pkgs.lib.hiPrio elixir-ls)
@@ -40,6 +41,9 @@ with pkgs;
   vscode-extensions.vadimcn.vscode-lldb # codelldb for Rust debugging
 
   opensrc
+
+  # secretlint: 認証情報のコミット防止リンター (公式リリースバイナリを nvfetcher で取得)
+  secretlint
 
   # kakehashi: Tree-sitterハイライトと埋め込みコードへのLSPブリッジ
   # (ランタイムでのTree-sitterパーサーコンパイルにCコンパイラが必要)
