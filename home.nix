@@ -328,6 +328,18 @@ rec {
     android_sdk.accept_license = true;
   };
 
+  # NixOS 側の nix.gc (weekly / --delete-older-than 7d) は root が回すので
+  # /nix/var/nix/profiles/system と per-user/root しか掃除しない。
+  # ~/.local/state/nix/profiles/{profile,home-manager} と
+  # /nix/var/nix/profiles/per-user/coma はユーザー権限でしか消せないため、
+  # 自動 GC を置かないと世代が積み上がる (2026-12-31 実測: profile 1472 世代 /
+  # home-manager 88 世代で /nix/store が 856G まで膨らみ、手動 GC で 96.5GiB 解放)。
+  nix.gc = {
+    automatic = true;
+    dates = "weekly";
+    options = "--delete-older-than 7d";
+  };
+
   # python3.14-typecode 30.2.0 の test 2 件が nixpkgs で落ち、それを引く
   # scancode-toolkit → ort がビルドできない。テストだけスキップする。
   nixpkgs.overlays = [
