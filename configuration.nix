@@ -325,6 +325,46 @@ in
 
   # Enable networking
   networking.networkmanager.enable = true;
+  # Passpoint (Hotspot 2.0) のため Wi-Fi バックエンドを iwd にする。
+  # NetworkManager 自体は Passpoint を扱えないが、iwd は /var/lib/iwd/hotspot/*.conf
+  # を読んで Roaming Consortium / NAI Realm で一致する AP に自動接続する
+  # (NM の wifi.iwd.autoconnect 既定 = iwd 側に自動接続を任せる)。
+  networking.networkmanager.wifi.backend = "iwd";
+  networking.wireless.iwd.enable = true;
+  # 復帰後の iwd 固着対策は下の powerManagement.resumeCommands を参照。
+
+  # TOKYO FREE Wi-Fi (OpenRoaming) の Passpoint 資格情報。
+  # 値は https://provisioning.wi2.ne.jp/account (Android 用 lo_cd=tokyoandroid2) が
+  # 返したもので、EAP 設定は同 API の Android 用プロファイル
+  # (FQDN eap.wi2.ne.jp / RCOI 5A03BA0000 / EAP-TTLS + MS-CHAP-V2) に合わせている。
+  sops.secrets."tokyo-free-wifi-username".sopsFile = ./secrets/tokyo-free-wifi.yaml;
+  sops.secrets."tokyo-free-wifi-password".sopsFile = ./secrets/tokyo-free-wifi.yaml;
+  sops.templates."iwd-hotspot-tokyo-free".content = ''
+    [Hotspot]
+    Name=TOKYO FREE Wi-Fi (OpenRoaming)
+    RoamingConsortium=5A03BA0000
+    NAIRealmNames=tokyo.wi2.cityroam.jp
+
+    [Security]
+    EAP-Method=TTLS
+    EAP-Identity=anonymous@tokyo.wi2.cityroam.jp
+    EAP-TTLS-CACert=/etc/ssl/certs/ca-certificates.crt
+    EAP-TTLS-ServerDomainMask=eap.wi2.ne.jp
+    EAP-TTLS-Phase2-Method=Tunneled-MSCHAPv2
+    EAP-TTLS-Phase2-Identity=${config.sops.placeholder."tokyo-free-wifi-username"}
+    EAP-TTLS-Phase2-Password=${config.sops.placeholder."tokyo-free-wifi-password"}
+  '';
+  # sops-nix のテンプレートは symlink で置かれるが、iwd が hotspot ディレクトリの
+  # symlink を拾う保証がないので、実ファイルとしてコピーする。
+  system.activationScripts.iwdHotspotTokyoFree = {
+    deps = [ "setupSecrets" ];
+    text = ''
+      install -d -m 0700 /var/lib/iwd/hotspot
+      install -m 0600 ${
+        config.sops.templates."iwd-hotspot-tokyo-free".path
+      } /var/lib/iwd/hotspot/tokyo-free.conf
+    '';
+  };
 
   # 電源状態に合わせて power-profiles-daemon のプロファイルを自動で切り替える。
   # AC 接続中は performance、バッテリー駆動中は power-saver。
@@ -378,6 +418,21 @@ in
 
       # Log resume event
       ${pkgs.coreutils}/bin/echo "Display resume script executed at $(${pkgs.coreutils}/bin/date)" | ${pkgs.systemd}/bin/systemd-cat -t display-resume
+
+      # hibernate からの復帰直後に iwd の自動接続が走ると、カーネル側で
+      # `aborting authentication ... by local choice (Reason: 3=DEAUTH_LEAVING)` が出て
+      # 中断され、以後の iwd は Network.Connect を即 `connect-failed, status: 1` で返す
+      # (AP へ auth すら送らない) 状態に固着する。nmtui で SSID を選んでも、NM の
+      # プロファイル削除や `iwctl known-networks forget` をしても直らず、
+      # `systemctl restart iwd NetworkManager` でのみ復旧した (2026-12-04 の障害)。
+      # 復帰後に同じ再起動を自動で行う。resumeCommands は sleep-actions.service の
+      # ExecStop (sleep.target 停止ジョブの最中) で走るので、ジョブ待ちで詰まらない
+      # よう --no-block にする。上の sleep 2 の後なので、復帰直後の中断より後に効く。
+      ${pkgs.systemd}/bin/systemctl --no-block restart iwd.service NetworkManager.service
+      ${pkgs.coreutils}/bin/echo "Restarted iwd and NetworkManager after resume" | ${pkgs.systemd}/bin/systemd-cat -t wifi-resume
+
+      # 復帰後も Bluetooth を有効にする (bluetooth-power-on.service の定義を参照)。
+      ${pkgs.systemd}/bin/systemctl --no-block start bluetooth-power-on.service
 
       # スリープ中に AC を抜き差しした場合に備えて電源プロファイルを判定し直す。
       ${pkgs.systemd}/bin/systemctl --no-block restart power-profile-auto.service
@@ -499,13 +554,41 @@ in
     # 起動時にコントローラを powered にする (main.conf の [Policy] AutoEnable)。
     # nixpkgs の既定値も true だが、意図を残すため明示する。
     powerOnBoot = true;
-    settings = {
-      Policy = {
-        # AutoEnable が拾い損ねた場合の保険。bluetoothd 終了時に電源状態を保存し、
-        # 次回起動時に復元する (On/Off/Always)。
-        SaveOnQuit = "On";
-      };
-    };
+    # 以前ここにあった Policy.SaveOnQuit は bluez 5.87 に存在しないキーで、
+    # bluetoothd が `Unknown key SaveOnQuit for group Policy` を出して無視していた。
+  };
+
+  # 起動時と hibernate/suspend 復帰時に Bluetooth を必ず有効にする。
+  # AutoEnable は bluetoothd がアダプタを見つけた時にしか効かず、
+  # rfkill の soft block (systemd-rfkill が前回の状態を復元する) も解除しない。
+  # そこで rfkill を解除してから、アダプタが現れるのを待って power on する。
+  # 復帰時は下の powerManagement.resumeCommands からこの unit を起動する
+  # (復帰直後は Intel BT のファームウェア読み込みに約 2 秒かかるので待機ループで吸収する)。
+  systemd.services.bluetooth-power-on = {
+    description = "Unblock and power on the Bluetooth adapter";
+    wants = [ "bluetooth.service" ];
+    after = [ "bluetooth.service" ];
+    wantedBy = [ "multi-user.target" ];
+    path = [
+      pkgs.util-linux
+      pkgs.bluez
+      pkgs.coreutils
+      pkgs.gnugrep
+    ];
+    serviceConfig.Type = "oneshot";
+    script = ''
+      rfkill unblock bluetooth
+      for _ in $(seq 1 30); do
+        if bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; then
+          echo "Bluetooth adapter is powered on"
+          exit 0
+        fi
+        bluetoothctl power on >/dev/null 2>&1 || true
+        sleep 1
+      done
+      echo "Bluetooth adapter did not power on within 30s" >&2
+      exit 1
+    '';
   };
 
   services.blueman.enable = true;
