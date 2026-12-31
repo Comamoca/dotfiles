@@ -27,11 +27,13 @@
 #   systemd が起動したサーバーへ接続する。このファイルは Omnigent 自身も
 #   書き換える (host_id など) ので、symlink ではなく実体ファイルを activation
 #   で用意し、`server` の行だけを宣言側の値に揃える。
-# - LLM: OmniRoute (127.0.0.1:20128) を唯一の上流にし、既定モデルを
-#   static-thrifty にする。認証情報は sops の OMNIROUTE_API_KEY
-#   (/run/user/1000/omniroute.env) を EnvironmentFile で読み、OpenAI 互換
-#   クライアントが読む `OPENAI_API_KEY` に `OMNIROUTE_API_KEY` を展開する
-#   (`${OMNIROUTE_API_KEY}` 記法は systemd が対応している)。
+# - LLM: weave-os ローカルルータ (`http://127.0.0.1:18080/v1`,
+#   weave-os.service) を唯一の上流にし、既定モデルを ROUTER_MODEL_ID_MAP の
+#   カタログ id にする (weave-os.nix)。モデル名は advisory で、実際の選定は
+#   ルータが行う。認証情報は sops の weave-os (/run/user/1000/weave-os.env)
+#   の WEAVE_ROUTER_KEY を EnvironmentFile で読み、OpenAI 互換クライアントが
+#   読む `OPENAI_API_KEY` に展開する (`${WEAVE_ROUTER_KEY}` 記法は systemd
+#   が対応している)。
 #
 # - harness: Omnigent は 3 系統でハーネスを扱う。
 #   1. ネイティブ組み込み (`claude` / `codex` / `opencode` / `pi`)。CLI の
@@ -79,8 +81,17 @@ let
   localUserId = "comamoca.dev@gmail.com";
 
   omnirouteEnv = config.sops.secrets."omniroute".path;
-  omnirouteBase = "http://127.0.0.1:20128/v1";
-  defaultModel = "static-thrifty";
+
+  # weave-os ローカルルータ (docker compose, weave-os.service)。
+  # Omnigent の唯一の上流はここ。鍵は sops の weave-os
+  # (/run/user/1000/weave-os.env, WEAVE_ROUTER_KEY) から流し込む。
+  weaveEnv = config.sops.secrets."weave-os".path;
+  weaveBase = "http://127.0.0.1:18080/v1";
+
+  # 既定モデルは weave-os.nix の ROUTER_MODEL_ID_MAP のキー
+  # (カタログ id)。モデル名は advisory で、実際の選定はルータが行う。
+  # auto は擬似 ID: cluster スコアラーが全候補から自動選択する。
+  defaultModel = "auto";
 
   # 上流に組み込み行が無いハーネスを ACP エージェントとして登録する。
   # name から slug が決まる (小文字化し英数字以外を `-` に潰す) ので、
@@ -147,16 +158,14 @@ let
     "Cf-Access-Authenticated-User-Email" = localUserId;
   };
 
-  omnigentCli = pkgs.runCommand "omnigent-cli"
-    { nativeBuildInputs = [ pkgs.makeWrapper ]; }
-    ''
-      mkdir -p $out/bin
-      makeWrapper ${pkgs.omnigent}/bin/omni $out/bin/omni \
-        --set OMNIGENT_DATABRICKS_EXTRA_HEADERS ${lib.escapeShellArg accessHeadersJson}
-      ln -s ${pkgs.omnigent}/bin/omni-config $out/bin/omni-config
-      ln -s ${pkgs.omnigent}/bin/omni-secret $out/bin/omni-secret
-      ln -s omni $out/bin/omnigent
-    '';
+  omnigentCli = pkgs.runCommand "omnigent-cli" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
+    mkdir -p $out/bin
+    makeWrapper ${pkgs.omnigent}/bin/omni $out/bin/omni \
+      --set OMNIGENT_DATABRICKS_EXTRA_HEADERS ${lib.escapeShellArg accessHeadersJson}
+    ln -s ${pkgs.omnigent}/bin/omni-config $out/bin/omni-config
+    ln -s ${pkgs.omnigent}/bin/omni-secret $out/bin/omni-secret
+    ln -s omni $out/bin/omnigent
+  '';
 in
 {
   home.packages = [ omnigentCli ];
@@ -187,7 +196,7 @@ in
     fi
 
     $DRY_RUN_CMD ${pkgs.omnigent}/bin/omni-config \
-      "$config" "${toString port}" "${omnirouteBase}" "${defaultModel}" \
+      "$config" "${toString port}" "${weaveBase}" "${defaultModel}" \
       ${lib.escapeShellArg (builtins.toJSON acpAgents)}
   '';
 
@@ -198,18 +207,20 @@ in
   # 環境で `NoKeyringError` になり、ランナー (ホストデーモンが起動する子
   # プロセス) からも同じストアを読む必要があるためである。
   #
-  # 鍵の正本は sops が復号する /run/user/1000/omniroute.env。activation で
-  # それをストアへ流し込む。sops の復号は activation より後に走ることがある
-  # ので、ファイルが無いときは何もしない (次の switch で入る)。
+  # 鍵の正本は sops が復号する /run/user/1000/weave-os.env
+  # (WEAVE_ROUTER_KEY)。activation でそれをストアへ流し込む。sops の復号は
+  # activation より後に走ることがあるので、ファイルが無いときは何もしない
+  # (次の switch で入る)。設定上の参照名は `keychain:omniroute` のまま
+  # (omni-config が pkgs 側で固定しているので名前だけを変えられない)。
   home.activation.omnigentSecret = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    envFile="${omnirouteEnv}"
+    envFile="${weaveEnv}"
 
     if [[ -n "''${DRY_RUN_CMD:-}" ]]; then
       exit 0
     fi
 
     if [[ -f "$envFile" ]]; then
-      key=$(sed -n 's/^OMNIROUTE_API_KEY=//p' "$envFile" | head -n 1)
+      key=$(sed -n 's/^WEAVE_ROUTER_KEY=//p' "$envFile" | head -n 1)
       if [[ -n "$key" ]]; then
         OMNIGENT_DISABLE_KEYRING=1 OMNIGENT_CONFIG_HOME="${configHome}" \
           ${pkgs.omnigent}/bin/omni-secret omniroute "$key" || \
@@ -219,13 +230,14 @@ in
   '';
 
   # harness (claude / codex / pi) に渡す既定のモデル名と上流。
-  # OmniRoute の combo 名をそのまま使う。`omni run` は端末セッションから
-  # 起動され、systemd のサービス環境は継承しないので、対話用は
-  # `home.sessionVariables` 側で配る (`systemd.user.sessionVariables` は
-  # シェルへは伝播しない)。
+  # weave-os.nix の ROUTER_MODEL_ID_MAP のキー (カタログ id) をそのまま使う。
+  # `omni run` は端末セッションから起動され、systemd のサービス環境は継承しない
+  # ので、対話用は `home.sessionVariables` 側で配る
+  # (`systemd.user.sessionVariables` はシェルへは伝播しない)。鍵は端末の
+  # env に入れない (シークレットストア経由で解決する)。
   home.sessionVariables = {
     OMNIGENT_MODEL = defaultModel;
-    OPENAI_BASE_URL = omnirouteBase;
+    OPENAI_BASE_URL = weaveBase;
     # `keychain:` 参照をファイルバックエンドで解決する (上のコメント参照)。
     # 端末から起動したランナーもこの設定で同じストアを読む。
     OMNIGENT_DISABLE_KEYRING = "1";
@@ -241,10 +253,12 @@ in
         "network-online.target"
         "sops-nix.service"
         "omniroute.service"
+        "weave-os.service"
       ];
       Wants = [
         "network-online.target"
         "omniroute.service"
+        "weave-os.service"
       ];
       # switch で稼働中のサーバーを落とさない。
       X-SwitchMethod = "keep-old";
@@ -254,14 +268,20 @@ in
       ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${dataDir} ${configHome}";
       ExecStart = "${pkgs.omnigent}/bin/omni server --host 127.0.0.1 --port ${toString port}";
       WorkingDirectory = home;
-      EnvironmentFile = [ omnirouteEnv ];
+      # omniroute.env は ACP ハーネス (dsh / omp) の OMNIROUTE_API_KEY
+      # パススルーと `env:` フォールバック用に残す。weave-os.env は上流
+      # ルータの WEAVE_ROUTER_KEY (OPENAI_API_KEY 展開元)。
+      EnvironmentFile = [
+        omnirouteEnv
+        weaveEnv
+      ];
       Environment = [
         "PORT=${toString port}"
         "OMNIGENT_DATA_DIR=${dataDir}"
         "OMNIGENT_CONFIG_HOME=${configHome}"
         "OMNIGENT_MODEL=${defaultModel}"
-        "OPENAI_BASE_URL=${omnirouteBase}"
-        "OPENAI_API_KEY=\${OMNIROUTE_API_KEY}"
+        "OPENAI_BASE_URL=${weaveBase}"
+        "OPENAI_API_KEY=\${WEAVE_ROUTER_KEY}"
         "OMNIGENT_DISABLE_KEYRING=1"
         # ヘッダ認証モードを明示する。上書きしないと、ループバック待ち受けの
         # 既定で `OMNIGENT_LOCAL_SINGLE_USER=1` が立ち、未認証リクエストが

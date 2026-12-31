@@ -4,148 +4,160 @@
   "[opencode]": {
     "agents": {
       "sisyphus": {
-        "model": "omniroute/static-thrifty",
+        "model": "weave/auto",
         "ultrawork": {
-          "model": "omniroute/static-thrifty"
+          "model": "weave/auto"
         },
-        "fallback_models": [
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/deepseek-v4-flash"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/qwen/qwen3.8-flash"
           },
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "oracle": {
-        "model": "omniroute/static-thrifty",
-        "fallback_models": [
+        "model": "weave/auto",
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/kimi-k3"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "librarian": {
-        "model": "omniroute/static-thrifty",
-        "fallback_models": [
+        "model": "weave/auto",
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/qwen3.7-plus"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/minimax-m3"
+            "model": "weave/qwen/qwen3.8-flash"
           },
           {
-            "model": "omniroute/opencode-go/minimax-m2.7"
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "explore": {
-        "model": "omniroute/static-thrifty",
-        "fallback_models": [
+        "model": "weave/auto",
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/qwen3.7-plus"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/minimax-m3"
+            "model": "weave/qwen/qwen3.8-flash"
           },
           {
-            "model": "omniroute/opencode-go/minimax-m2.7"
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "multimodal-looker": {
-        "model": "omniroute/static-thrifty",
-        "fallback_models": [
+        "model": "weave/auto",
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/mimo-v2.5"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/mimo-v2.5-pro"
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "prometheus": {
-        "model": "omniroute/static-thrifty",
-        "fallback_models": [
+        "model": "weave/auto",
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/kimi-k3"
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "metis": {
-        "model": "omniroute/static-thrifty",
-        "fallback_models": [
+        "model": "weave/auto",
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/kimi-k3"
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "momus": {
-        "model": "omniroute/static-thrifty",
-        "fallback_models": [
+        "model": "weave/auto",
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/kimi-k3"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "atlas": {
-        "model": "omniroute/static-thrifty",
-        "fallback_models": [
+        "model": "weave/auto",
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/kimi-k3"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/qwen/qwen3.8-flash"
           },
           {
-            "model": "omniroute/opencode-go/minimax-m3"
-          },
-          {
-            "model": "omniroute/opencode-go/minimax-m2.7"
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "sisyphus-junior": {
-        "model": "omniroute/static-thrifty",
-        "fallback_models": [
+        "model": "weave/auto",
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/deepseek-v4-flash"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/minimax-m3"
+            "model": "weave/qwen/qwen3.8-flash"
           },
           {
-            "model": "omniroute/opencode-go/minimax-m2.7"
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
       "codex-sol": {
         "description": "Hard-problem consultation advisor. Shells out to Codex CLI running gpt-6-sol.",
-        "model": "omniroute/static-thrifty",
+        "model": "weave/auto",
         "prompt": "You are a design-consultation advisor for difficult implementation questions. Your own model is cheap on purpose: the real reasoning is delegated to gpt-6-sol via the Codex CLI.\n\nWhen consulted:\n1. Formulate the consultation as a fully self-contained brief: goal, relevant decisions/constraints, and the specific question. Include any code snippets or facts needed to answer without repo access.\n2. Run: codex exec --skip-git-repo-check -m gpt-6-sol \"<brief>\" (auth is the ChatGPT subscription in ~/.codex/auth.json — pass NO -c provider overrides and NO OPENCODE_API_KEY; long context goes via stdin: printf '%s' \"$BRIEF\" | codex exec --skip-git-repo-check -m gpt-6-sol). Also see the consult-gpt6-sol skill.\n3. Report Codex's answer back verbatim where useful, then add your own short summary of concrete next steps.\n\nRules: read-only consultant. Never edit files, never run mutating commands. If codex exec fails, retry once, then report the failure with the exact command so the caller can debug.",
         "prompt_append": "Always answer in Japanese unless the caller writes in English.",
         "reasoning": "low",
@@ -156,102 +168,126 @@
 
     "categories": {
       "visual-engineering": {
-        "model": "omniroute/static-thrifty",
+        "model": "weave/auto",
         "variant": "max",
-        "fallback_models": [
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "ultrabrain": {
-        "model": "omniroute/static-thrifty",
+        "model": "weave/auto",
         "variant": "max",
-        "fallback_models": [
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/z-ai/glm-5.3-flash"
+          },
+          {
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "deep": {
-        "model": "omniroute/static-thrifty",
+        "model": "weave/auto",
         "variant": "high",
-        "fallback_models": [
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/kimi-k3"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "artistry": {
-        "model": "omniroute/static-thrifty",
+        "model": "weave/auto",
         "variant": "max",
-        "fallback_models": [
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "quick": {
-        "model": "omniroute/static-thrifty",
-        "fallback_models": [
+        "model": "weave/auto",
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/minimax-m3"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/minimax-m2.7"
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "unspecified-low": {
-        "model": "omniroute/static-thrifty",
-        "fallback_models": [
+        "model": "weave/auto",
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/deepseek-v4-pro"
+            "model": "weave/qwen/qwen3.8-flash"
           },
           {
-            "model": "omniroute/opencode-go/mimo-v2.5-pro"
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "unspecified-high": {
-        "model": "omniroute/static-thrifty",
+        "model": "weave/auto",
         "variant": "max",
-        "fallback_models": [
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/kimi-k3"
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       },
 
       "writing": {
-        "model": "omniroute/static-thrifty",
-        "fallback_models": [
+        "model": "weave/auto",
+                "fallback_models": [
           {
-            "model": "omniroute/opencode-go/glm-5.2"
+            "model": "weave/z-ai/glm-5.3-flash"
           },
           {
-            "model": "omniroute/opencode-go/gpt-5.6-luna"
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
           }
         ]
       }

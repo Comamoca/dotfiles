@@ -119,8 +119,7 @@ in
   # スクリプト。docker cp でなく bind mount 相当 (docker exec 経由の読み取り)
   # にするため、ホスト側のファイルをそのまま渡す。
   home.file.".local/share/omniroute/pricing-backfill.json".source = pricingBackfill;
-  home.file.".local/share/omniroute/apply-pricing-backfill.mjs".source =
-    pricingApplyScript;
+  home.file.".local/share/omniroute/apply-pricing-backfill.mjs".source = pricingApplyScript;
 
   # OmniRoute で追加した combo を各エージェントのモデル一覧へ配る。
   #
@@ -132,8 +131,10 @@ in
   #
   #   opencode : config/opencode/plugins/omniroute-combos.ts が config 読込時に
   #              ~/.config/opencode/omniroute-combos.json を読んで models へ足す
-  #   dsh      : ~/.dsh/profiles/*/cordis.patch.yml の `models: !!js ...` が
-  #              起動時に ~/.dsh/omniroute-combos.json を読む
+  #   dsh      : (現在は対象外) 各プロファイルの cordis.patch.yml は weave-os
+  #              router 向けの静的なモデル一覧に移行済みで `!!js` を使わない
+  #              (docs/weave-router.md)。~/.dsh/omniroute-combos.json は
+  #              まだ生成されるが、どこからも読まれていない
   #   jcode    : ~/.jcode/config.toml のマーカー区間に [[providers.omniroute.models]]
   #              を直接書き込む (区間の外は触らない)
   #   vix      : ~/.vix/providers.json の omniroute provider の models 配列だけを

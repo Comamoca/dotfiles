@@ -4,22 +4,37 @@
     providers:
       omniroute:
         displayName: OmniRoute
-        apiKeyEnv: OMNIROUTE_API_KEY
+        apiKeyEnv: WEAVE_ROUTER_KEY
         api: openai-completions
-        baseURL: http://127.0.0.1:20128/v1
-        # OmniRoute で追加した combo を自動で載せる。
+        baseURL: http://127.0.0.1:18080/v1
+        # weave-os router (weave-os.nix) を経由する。
         #
-        # 一覧の正本は `omniroute-combos` (~/.bin/scripts/omniroute-combos/omniroute-combos)
-        # が /v1/models から生成する ~/.dsh/omniroute-combos.json
-        # (systemd user timer `omniroute-combos.timer` が定期更新)。
-        # combo を追加したら timer を待つか手で `omniroute-combos` を実行してから
-        # dsh を再起動すれば、この patch を書き換えずにモデルとして現れる。
+        # モデル一覧は `ROUTER_MODEL_ID_MAP` (weave-os.nix) のカタログ ID を
+        # 静的に列挙する (combo をモデルとして載せる運用は廃止)。
+        # `auto` は擬似カタログ ID: REQUEST model は advisory のため、
+        # これを既定にすると cluster scorer が全候補から自動選択する。
         #
-        # 生成ファイルが無い/壊れている場合は既定モデル static-thrifty だけを返す。
+        # ルーター側がどのモデルへ振り分けるかは cluster scorer が決める。
+        # `model` フィールドは advisory (ヒント) でしかないので、
+        # force header や追加 header は付けない。
         #
-        # !!js 式の制約 (dsh は YAML を JSON_SCHEMA + js タグで読む):
-        # - 式は `[` や `{ x: ` で始めない (フロー配列/マップとして解釈される)
-        # - `require` は無い。`process.getBuiltinModule("node:fs")` で読み込む
-        # - オブジェクトリテラルを書かず JSON.parse/JSON.stringify を使う
-        # - `? :` や `x: ` のようなコロン+空白を避ける (マップ区切りになる)
-        models: !!js (() => { const fs = process.getBuiltinModule("node:fs"); const os = process.getBuiltinModule("node:os"); const path = process.getBuiltinModule("node:path"); const home = process.env.DSH_HOME ?? path.join(os.homedir(), ".dsh"); const file = path.join(home, "omniroute-combos.json"); let combos = []; try { combos = JSON.parse(fs.readFileSync(file, "utf8")).combos ?? []; } catch (err) { combos = []; } const picked = combos.map((c) => JSON.parse(JSON.stringify(c))); const hasDefault = picked.some((m) => m.id === "static-thrifty"); if (hasDefault) return picked; picked.unshift(JSON.parse('{"id":"static-thrifty","name":"Static Thrifty"}')); return picked; })()
+        # 認証は `WEAVE_ROUTER_KEY`
+        # (sops で管理された /run/user/1000/weave-os.env から供給され、
+        # 平文では書かない)。
+        models:
+          - id: auto
+            name: Weave Auto (router-scored)
+          - id: deepseek/deepseek-v4.1-flash
+            name: DeepSeek V4.1 Flash
+          - id: z-ai/glm-5.3-flash
+            name: GLM 5.3 Flash
+          - id: qwen/qwen3.8-flash
+            name: Qwen3.8 Flash
+          - id: deepseek/deepseek-v4-pro-0813
+            name: DeepSeek V4 Pro (0813)
+          - id: z-ai/glm-5.3
+            name: GLM 5.3
+          - id: moonshotai/kimi-k2.7
+            name: Kimi K2.7 Code
+          - id: moonshotai/kimi-k3.1-pro
+            name: Kimi K3.1 Pro

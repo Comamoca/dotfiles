@@ -70,3 +70,83 @@ max_output_tokens = 100000
 supports_thinking = true
 pricing_input = 0.95
 pricing_output = 4.00
+
+# weave-os router (http://127.0.0.1:18080)。ローカルルータに model を委ねる
+# ため、discover_models は切らずにここで全 catalog id を列挙する。
+# 認証は WEAVE_ROUTER_KEY (/run/user/1000/weave-os.env, fish が export)。
+#
+# `auto` は擬似 catalog id: ルーターの REQUEST model は advisory なので、
+# weave/auto を指すと cluster スコアラーが全候補から自動選択する
+# (weave-os.nix の ROUTER_MODEL_ID_MAP 参照)。subagent の tier 解決には
+# 使わない想定のため compaction 専用行として登録。
+#
+# tier の割当 (weave-os.nix の ROUTER_MODEL_ID_MAP キーのみ):
+#   weak       deepseek/deepseek-v4.1-flash
+#   medium     z-ai/glm-5.3-flash
+#   strong     deepseek/deepseek-v4-pro-0813
+#   compaction auto / qwen/qwen3.8-flash
+# tier 内の先頭行がその tier のデフォルトになるので、割当モデルを先頭に置く。
+[weave]
+display_name = "weave-os router"
+protocol = "openai"
+base_url = "http://127.0.0.1:18080/v1"
+api_key_env = "WEAVE_ROUTER_KEY"
+discover_models = false
+default_model = "weave/auto"
+
+# context/output は候補の最大値 (kimi-k3.1-pro) に合わせる。
+[[weave.models]]
+id = "auto"
+tier = "compaction"
+context_window = 1048576
+max_output_tokens = 1048576
+supports_thinking = true
+
+[[weave.models]]
+id = "deepseek/deepseek-v4.1-flash"
+tier = "weak"
+context_window = 1048576
+max_output_tokens = 131072
+supports_thinking = true
+
+[[weave.models]]
+id = "z-ai/glm-5.3-flash"
+tier = "medium"
+context_window = 1048576
+max_output_tokens = 131072
+supports_thinking = true
+
+[[weave.models]]
+id = "deepseek/deepseek-v4-pro-0813"
+tier = "strong"
+context_window = 1048576
+max_output_tokens = 384000
+supports_thinking = true
+
+[[weave.models]]
+id = "qwen/qwen3.8-flash"
+tier = "compaction"
+context_window = 1048576
+max_output_tokens = 131072
+supports_thinking = true
+
+[[weave.models]]
+id = "z-ai/glm-5.3"
+tier = "strong"
+context_window = 1048576
+max_output_tokens = 131072
+supports_thinking = true
+
+[[weave.models]]
+id = "moonshotai/kimi-k2.7"
+tier = "strong"
+context_window = 262144
+max_output_tokens = 131072
+supports_thinking = true
+
+[[weave.models]]
+id = "moonshotai/kimi-k3.1-pro"
+tier = "strong"
+context_window = 1048576
+max_output_tokens = 1048576
+supports_thinking = true

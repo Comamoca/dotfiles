@@ -291,6 +291,15 @@
         end
     end
 
+    # weave-os router: WEAVE_ROUTER_KEY を sops 配備の env ファイルから読む。
+    # weave-os.env には他のキーも入るため、WEAVE_ROUTER_KEY だけを export する。
+    if test -f /run/user/1000/weave-os.env
+        for line in (cat /run/user/1000/weave-os.env | string match -r '^WEAVE_ROUTER_KEY=.*')
+            set -l kv (string split -m 1 '=' -- $line)
+            set -gx WEAVE_ROUTER_KEY $kv[2]
+        end
+    end
+
     set -gx NH_HOME_FLAKE (ghq root)/github.com/Comamoca/dotfiles
     function nh --wraps nh
       switch "$argv[1] $argv[2]"

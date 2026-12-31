@@ -6,7 +6,9 @@
 # 正本として combo の一覧を生成し、次のクライアントへ配る:
 #
 #   ~/.cache/omniroute/combos.json               (正本スナップショット)
-#   ~/.dsh/omniroute-combos.json                 (dsh: cordis.patch.yml が参照)
+#   ~/.dsh/omniroute-combos.json                 (dsh: 現在は未参照。dsh の
+#                                                プロファイルは weave-os router
+#                                                向けの静的一覧に移行済み)
 #   ~/.config/opencode/omniroute-combos.json     (opencode: プラグインが参照)
 #   ~/.jcode/config.toml                         (jcode: マーカー区間だけ書き換え)
 #   ~/.vix/providers.json                        (vix: omniroute provider の
@@ -16,7 +18,7 @@
 #                                                エントリだけ書き換え)
 #
 # 再起動なしで反映されるのは opencode だけ (プラグインがセッション開始時に
-# 読む)。dsh は読み込み済みプロファイルの再起動が必要。jcode は config.toml を
+# 読む)。jcode は config.toml を
 # 監視しないので、デーモン (サーバ) の再起動が要る。vix も vixd が
 # providers.json を起動時にしか読まない (hot reload 無し) ので
 # systemctl --user restart vixd が要る。droid は ~/.factory/settings.json を
