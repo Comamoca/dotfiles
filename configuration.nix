@@ -833,7 +833,10 @@ in
       genericName = "Internet Messenger";
       exec = "discord";
       icon = "discord";
-      categories = [ "Network" "InstantMessaging" ];
+      categories = [
+        "Network"
+        "InstantMessaging"
+      ];
       startupWMClass = "discord";
     })
 
