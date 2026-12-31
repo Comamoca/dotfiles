@@ -2,7 +2,7 @@
 display_name = "Custom (omniroute)"
 protocol = "openai"
 base_url = "http://localhost:20128/v1"
-api_key = "sk-0afa500ca4c4f52f-3b3c92-8a1ebabb"
+api_key_env = "OMNIROUTE_API_KEY"
 discover_models = false
 default_model = "omniroute/opencode-go/deepseek-v4.1-flash"
 
