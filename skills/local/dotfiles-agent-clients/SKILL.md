@@ -71,6 +71,15 @@ only from the `DSH_PERMISSION_MODE` environment variable in
   hand stops matching and becomes a protected user entry).
 - The generator runs from `omniroute-combos.timer` (`omniroute.nix`). Run
   `omniroute-combos --check` to see whether the client lists are stale.
+- `review` combo は takt の `rate_limit_fallback.switch_chain` 用。Claude の
+  5 時間枠が尽きたときの退避先で、`~/.takt/config.yaml` から
+  `provider: opencode` / `model: omniroute/review` で参照する (2026-12-31 追加)。
+  中身は opencode-go / codex / ollama-cloud の reasoning 系を priority 順で
+  並べたもの。fallback のトリガが Claude なので claude / anthropic は入れない。
+  deepinfra はクレジット切れ、fireworks は deepseek 系が上流 404 で入れていない
+  (codex は ChatGPT アカウントで使える gpt-6-luna / gpt-5.6-luna のみ。
+  gpt-6.1-sol 等は 400 model not supported になる)。コンボの実体は
+  OmniRoute の DB 側 (`/api/combos`) にあり、dotfiles には無い。
 - opencode 2.x のプラグインは `export default { id, setup(ctx) }` が必須
   (v1 の `export const Plugin = async ({ client }) => ({ config })` 形式は
   "Plugin must export a default definition" でロードに失敗する。2026-12-31 に
