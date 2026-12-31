@@ -515,11 +515,14 @@
         };
       };
 
-      # Orange Pi 5。実機の Tailscale 名が確定するまでは hostname を
-      # Tailscale MagicDNS の短縮名にしておく。sd-image を焼いて起動し
-      # `tailscale status` で名前を確認したらここを更新する。
+      # Orange Pi 5。Tailscale MagicDNS の名前で指定する (raspi と同じ流儀)。
+      # SD イメージ起動後に `tailscale status` で確認済みの実機。
+      # NOTE: Tailscale SSH (_magicsidem auth) は deploy 時に追加の web 認証
+      # を要求するため、LAN 固定 IP (NetworkManager プロファイルの
+      # 192.168.10.250) 経由で接続させる。Tailscale 名に戻す場合は先に
+      # tailscale SSH のポリシーを許可した状態で切り替える (2026-11-07 発生)。
       deploy.nodes.orangepi5 = {
-        hostname = "orangepi5";
+        hostname = "192.168.10.250";
         profiles.system = {
           user = "root";
           sshUser = "coma";
