@@ -2,19 +2,25 @@
 # mirror - wl-mirror で任意の出力へ画面をミラーリングする TUI
 #
 # ターミナルで実行すると fzf、TTY がない場合 (niri の keybind 等) は rofi で
-# 「どの出力を・どの出力へ」複製するかを選び、wl-mirror を systemd の
-# transient unit (wl-mirror.service) として全画面起動する。
+# 現在フォーカスしている出力 (niri の focused-output) をミラー元として
+# 「どの出力へ」複製するかを選び、wl-mirror を systemd の transient unit
+# (wl-mirror.service) として全画面起動する。フォーカス中の出力を取得できない
+# 場合は「元 → 先」の全組み合わせから選ぶ。
 #
 # 実行中に再度実行すると、停止 / 別の組み合わせへの切り替え / 同じ組み合わせの
-# 再起動を選べる。
+# 再起動を選べる。ミラー元か先のディスプレイが切断されると、監視ユニット
+# (wl-mirror-watch.service) が wl-mirror.service を自動で停止する。
 #
 # 使い方: mirror
 #
-# 依存: wl-mirror, wlr-randr, jq, systemd (--user), fzf または rofi
+# 依存: wl-mirror, wlr-randr, jq, systemd (--user), fzf または rofi,
+#       niri (任意。フォーカス中の出力の取得に使う)
 
 set -euo pipefail
 
 UNIT="wl-mirror"
+WATCH_UNIT="wl-mirror-watch"
+WATCH_INTERVAL="${MIRROR_WATCH_INTERVAL:-2}"
 
 # --- TTY 判定 ---------------------------------------------------------------
 # コマンド置換 (`$(...)`) の中では stdout がパイプになるため -t 1 では判定できない。
@@ -48,6 +54,14 @@ list_outputs() {
         | sort_by(if (.name | test("^(eDP|LVDS|DSI)")) then 0 else 1 end, .name)
         | .[] | [.name, .size] | @tsv
     '
+}
+
+# --- フォーカス中の出力 -----------------------------------------------------
+# niri でフォーカスしている出力名を返す。取得できなければ何も返さない。
+# niri は稼働中の compositor と同じものを使うべきなので PATH 上のものに任せる。
+focused_output() {
+    command -v niri >/dev/null 2>&1 || return 0
+    niri msg --json focused-output 2>/dev/null | jq -r '.name // empty' 2>/dev/null || true
 }
 
 # --- 現在の状態 -------------------------------------------------------------
@@ -111,15 +125,43 @@ choose() {
     done
 }
 
+# --- 出力の切断監視 ---------------------------------------------------------
+# wl-mirror は出力が外れても終了しないため、監視ユニット ($WATCH_UNIT) が
+# 一定間隔で出力一覧を確認し、ミラー元か先が消えたら $UNIT を止める。
+# niri の event-stream には出力の増減イベントが無いのでポーリングにしている。
+# 監視ユニットは BindsTo=$UNIT なので、wl-mirror が止まれば一緒に止まる。
+watch_outputs() {
+    local src="$1" dst="$2" json names
+    while sleep "$WATCH_INTERVAL"; do
+        systemctl --user is-active --quiet "$UNIT" 2>/dev/null || exit 0
+        # wlr-randr が一時的に失敗した場合は判定しない (誤停止を避ける)
+        json=$(wlr-randr --json 2>/dev/null) || continue
+        names=$(jq -r '.[] | select(.enabled) | .name' <<<"$json" 2>/dev/null) || continue
+        if ! grep -qxF -- "$src" <<<"$names" || ! grep -qxF -- "$dst" <<<"$names"; then
+            notify "ディスプレイが切断されたためミラーリングを停止しました ($src → $dst)"
+            systemctl --user stop --no-block "$UNIT"
+            exit 0
+        fi
+    done
+}
+
 # --- 起動・停止 -------------------------------------------------------------
 start_mirror() {
-    local src="$1" dst="$2"
+    local src="$1" dst="$2" self
     systemd-run --user --quiet --unit="$UNIT" --collect \
         --description="wl-mirror: $src -> $dst" \
         "$(command -v wl-mirror)" --fullscreen-output "$dst" "$src"
+
+    self=$(readlink -f "${BASH_SOURCE[0]}")
+    systemd-run --user --quiet --unit="$WATCH_UNIT" --collect \
+        --description="wl-mirror disconnect watcher: $src -> $dst" \
+        -p BindsTo="$UNIT.service" -p After="$UNIT.service" \
+        "$self" --watch "$src" "$dst" \
+        || notify "切断監視を起動できませんでした (ミラーリング自体は動作中)"
 }
 
 stop_mirror() {
+    systemctl --user stop "$WATCH_UNIT" 2>/dev/null || true
     if systemctl --user is-active --quiet "$UNIT" 2>/dev/null; then
         systemctl --user stop "$UNIT"
         return 0
@@ -131,6 +173,13 @@ stop_mirror() {
 
 # --- メイン -----------------------------------------------------------------
 main() {
+    # 内部用: 切断監視ユニットとして起動されたとき
+    if [[ "${1:-}" == "--watch" ]]; then
+        (( $# == 3 )) || { echo "usage: mirror --watch SRC DST" >&2; exit 2; }
+        watch_outputs "$2" "$3"
+        exit 0
+    fi
+
     command -v wl-mirror >/dev/null 2>&1 || {
         notify "wl-mirror が見つかりません"
         exit 1
@@ -160,18 +209,35 @@ main() {
         cur_dst="${cur##*$'\t'}"
     fi
 
+    # ミラー元: フォーカス中の出力 (有効な出力に含まれる場合のみ)
+    local focused="" src_idx="" i
+    focused=$(focused_output)
+    if [[ -n "$focused" ]]; then
+        for i in "${!out_names[@]}"; do
+            if [[ "${out_names[$i]}" == "$focused" ]]; then
+                src_idx="$i"
+                break
+            fi
+        done
+    fi
+
     local header
     if [[ -n "$cur_src" ]]; then
         header="現在: $cur_src → $cur_dst (実行中)"
     else
         header="現在: 停止中"
     fi
+    if [[ -n "$src_idx" ]]; then
+        header+=$'\n'"ミラー元: ${out_names[$src_idx]} (${out_sizes[$src_idx]}) — 複製先を選択"
+    fi
 
     local -a lines=()
     [[ -n "$cur_src" ]] && lines+=("stop"$'\t'"■ 停止 ($cur_src → $cur_dst)")
 
-    local i j label
+    local j label
     for i in "${!out_names[@]}"; do
+        # フォーカス中の出力が分かれば、それを元にした組み合わせだけを出す
+        [[ -n "$src_idx" && "$i" != "$src_idx" ]] && continue
         for j in "${!out_names[@]}"; do
             (( i == j )) && continue
             label="${out_names[$i]} (${out_sizes[$i]}) → ${out_names[$j]} (${out_sizes[$j]})"
