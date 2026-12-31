@@ -295,7 +295,7 @@ HTTP 402 は失敗ではなくスキップ扱いで、理由に「upstream credi
    形式の `vendor/model` を解釈しないため、無いと上流が 400 を返す。左辺が
    そのままクライアントが指定できるカタログ ID になる。
 
-   候補集合は **auto + 7 モデル**。`auto` は擬似カタログ ID: ルーターの
+   候補集合は **auto + 5 モデル**。`auto` は擬似カタログ ID: ルーターの
    REQUEST model は advisory のため、これを既定にすると cluster スコアラーが
    全候補から自動選択する (OpenRouter 経由で送信されることはない)。上流値は
    プレフィックス無しのモデル名で、OmniRoute が直接解決する (全値の 200 を
@@ -308,18 +308,18 @@ HTTP 402 は失敗ではなくスキップ扱いで、理由に「upstream credi
    | `z-ai/glm-5.3-flash` | `glm-5.3-flash` | $0.15 / $0.50 |
    | `qwen/qwen3.8-flash` | `qwen3.8-flash` | $0.15 / $0.47 |
    | `deepseek/deepseek-v4-pro-0813` | `deepseek-v4-pro` | $0.66 / $1.98 |
-   | `z-ai/glm-5.3` | `glm-5.3` | $1.40 / $4.40 |
    | `moonshotai/kimi-k2.7` | `kimi-k2.7-code` | $0.95 / $4.00 |
-   | `moonshotai/kimi-k3.1-pro` | `kimi-k3.1-pro` | $2.00 / $10.00 |
 
    v4-pro (bare) は retired 0423 ビルドで TierUnknown のため使わない
-   (TierMid の 0813 を代わりに登録)。
+   (TierMid の 0813 を代わりに登録)。`z-ai/glm-5.3` と
+   `moonshotai/kimi-k3.1-pro` はカタログ / バインディングは残すが、候補を
+   5 モデルに絞る方針により map から外して除外リストへ戻した (2026-11-30)。
 
 3. **`ROUTER_EXCLUDED_MODELS`**
-   OpenRouter バインディングを持つ残りの 21 カタログ ID を列挙して排除し、
-   map 外のモデルがルーティングされないよう閉じている
-   (`moonshotai/kimi-k2.7` と `z-ai/glm-5.3` はパッチ6/7 で OpenRouter
-   バインディングを追加したため除外から外してある)。
+   OpenRouter バインディングを持つ残りのカタログ ID (glm-5.3 /
+   kimi-k3.1-pro を含む) を列挙して排除し、map 外のモデルがルーティングされない
+   よう閉じている。`moonshotai/kimi-k2.7` はパッチ6 で OpenRouter バインディ
+   ングを追加したため候補に残す。
 
 4. **候補集合 (ロスターのクローン)**
    スコアラーは v0.75 ロスターに載っているモデルしか選ばない。そこで
@@ -334,10 +334,10 @@ HTTP 402 は失敗ではなくスキップ扱いで、理由に「upstream credi
    | `z-ai/glm-5.3-flash` | `z-ai/glm-5.2` |
    | `qwen/qwen3.8-flash` | `qwen/qwen3.7-plus` |
    | `deepseek/deepseek-v4-pro-0813` | `deepseek/deepseek-v4-pro` |
-   | `z-ai/glm-5.3` | `z-ai/glm-5.2` |
-   | `moonshotai/kimi-k3.1-pro` | `moonshotai/kimi-k2.7` |
 
    `moonshotai/kimi-k2.7` はドナー自身がロスター在籍のためクローン不要。
+   `z-ai/glm-5.3` / `moonshotai/kimi-k3.1-pro` は候補から外したためロスター
+   にも登録しない。
 
    クローンはドナーのルーティング特性を引き継ぐ。強制のないトラフィックは、
    低ティアでコスト最適なドナー `deepseek/deepseek-v4.1-flash` に落ちるのが
