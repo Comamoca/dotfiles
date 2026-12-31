@@ -12,7 +12,9 @@
 //     consume-or-expel-window-left の 2 つに割り当たっている。先に書かれた jcode を
 //     採った。
 //   - Mod+Shift+Slash (show-hotkey-overlay) に相当するものは無い。
-//   - Print / Alt+Print は niri の screenshot UI ではなく grim + slurp。
+//   - Print は DMS の screenshot UI (dms screenshot) を開く。Alt+Print は DMS の
+//     window モードが Hyprland / Mango / niri 専用なので、niri の screenshot-window
+//     相当を grim でフォーカス中の窓の矩形に対して行う。
 //   - Mod+Shift+E / Ctrl+Alt+Delete は niri-logout.sh ではなく `shoji_wm --quit`
 //     (セッションスクリプトが graphical-session.target を止める)。
 //   - 一番上のワークスペースでの move-column-to-workspace-up (Mod+Shift+P など) は、
@@ -317,13 +319,14 @@ export function installNiriBinds(context: NiriBindsContext) {
 
   // --- スクリーンショット ---------------------------------------------------
   // niri の screenshot は保存先が ~/Pictures/Screenshots で、クリップボードにも入る。
+  // Print は DMS の screenshot UI を開く (dms screenshot の既定 = region 選択)。
+  // ShojiWM は wlr-screencopy と wlr-layer-shell を持つので動く (2026-12-30 実測)。
+  // 保存先・クリップボード・通知は DMS の設定に従う。
+  bind("screenshot", "Print", () => spawn(["dms", "screenshot"]));
   const screenshotPath =
     '"$HOME/Pictures/Screenshots/Screenshot from $(date +"%Y-%m-%d %H-%M-%S").png"';
-  bind("screenshot", "Print", () =>
-    spawn(
-      `mkdir -p "$HOME/Pictures/Screenshots" && f=${screenshotPath} && slurp | grim -g - "$f" && wl-copy < "$f"`,
-    ),
-  );
+  // Alt+Print (niri の screenshot-window)。DMS の window モードは ShojiWM では
+  // "window capture requires Hyprland, Mango, or niri" で失敗するので grim で撮る。
   bind("screenshot-window", "Alt+Print", () => {
     const window = focusedWindow();
     if (!window) {
