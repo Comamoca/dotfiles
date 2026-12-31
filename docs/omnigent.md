@@ -281,8 +281,8 @@ ingress と Access が Cloudflare 側に残っていても、DNS レコードが
 
 必要なのは `<tunnel-id>.cfargotunnel.com` への proxied CNAME 1 本だけで、
 このトンネルの id は `af3ac346-6175-4e95-a6f9-e6ef582a9320`(トンネルトークンの
-`t`)。レコードが消えていたら Cloudflare の DNS で作り直すと、トンネルや
-Access の設定を触らずに復旧する。
+`t`)。レコードが消えていたら Cloudflare の DNS で作り直すと、トンネルや Access
+の設定を触らずに復旧する。
 
 修正直後は手元のリゾルバが NXDOMAIN を SOA の 1800 秒ぶんキャッシュして
 いるため、最大 30 分は解決に失敗し続ける。このキャッシュは NextDNS の

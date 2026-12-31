@@ -5,7 +5,8 @@ description: "Manage .kiro/steering/ as persistent project knowledge"
 
 # source-command-kiro-steering
 
-Use this skill when the user asks to run the migrated source command `kiro-steering`.
+Use this skill when the user asks to run the migrated source command
+`kiro-steering`.
 
 ## Command Template
 

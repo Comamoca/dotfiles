@@ -11,17 +11,16 @@ Server (v1.0.0) である。次の 2 つの機能を持つ。
    のコードブロックや文字列リテラル内の埋め込みコード領域に対し、実言語サーバー
    (rust-analyzer, pyright 等) の補完・ホバー・定義ジャンプをルーティングする
 
-単体バイナリとして配布され、リポジトリ直下に `flake.nix`
-(`packages.default`) を持つ。nixpkgs 未収録。実行時に Tree-sitter
+単体バイナリとして配布され、リポジトリ直下に `flake.nix` (`packages.default`)
+を持つ。nixpkgs 未収録。実行時に Tree-sitter
 パーサーをソースからコンパイルするため、**C コンパイラが PATH 上に必要**。
 
 ## 目標
 
 - `home.packages` に kakehashi を導入する
-- Neovim で Markdown ファイルに対して kakehashi (ハイライト + LSP
-  ブリッジ) が有効になる
-- Emacs で Markdown ファイルに対して kakehashi (LSP
-  ブリッジ) が有効になる
+- Neovim で Markdown ファイルに対して kakehashi (ハイライト + LSP ブリッジ)
+  が有効になる
+- Emacs で Markdown ファイルに対して kakehashi (LSP ブリッジ) が有効になる
 
 ## 非目標
 
@@ -47,7 +46,8 @@ kakehashi は自前の flake を持つため、ghostty / herdr / hunk / worktrun
 
 1. `flake.nix`
    - inputs に `kakehashi.url = "github:atusy/kakehashi/v1.0.0";` を追加
-   - overlay ブロックに `kakehashi = inputs.kakehashi.packages.${system}.default;` を追加
+   - overlay ブロックに
+     `kakehashi = inputs.kakehashi.packages.${system}.default;` を追加
 2. `packages/development.nix`(実装時に dev 系リストを確認して決定)
    - `kakehashi` を追加
    - C コンパイラが未導入なら `gcc` を追加
@@ -62,9 +62,9 @@ kakehashi は自前の flake を持つため、ghostty / herdr / hunk / worktrun
 
 ### Neovim
 
-既存の `vim.lsp.config` + `vim.lsp.enable`
-パターン(astro/ts_ls/denols と同一)で追加する。ハイライトは上流 README
-推奨の方法で kakehashi に委譲し、二重ハイライトを防ぐ。
+既存の `vim.lsp.config` + `vim.lsp.enable` パターン(astro/ts_ls/denols
+と同一)で追加する。ハイライトは上流 README 推奨の方法で kakehashi
+に委譲し、二重ハイライトを防ぐ。
 
 ```lua
 -- kakehashi: Markdown埋め込みコードのハイライトとLSPブリッジ
@@ -86,11 +86,11 @@ vim.lsp.config("kakehashi", {
 vim.lsp.enable("kakehashi")
 ```
 
-注意: `dpp_lazy.toml` のグローバルな `FileType` autocmd
-が全ファイルタイプで `vim.treesitter.start` を呼ぶため、`FileType`
-イベントの再発火時には treesitter が再開される。これは上流 README
-のパターン(`once = true`)に準拠した挙動であり、問題が顕在化した時点で
-autocmd 側の除外を検討する。
+注意: `dpp_lazy.toml` のグローバルな `FileType` autocmd が全ファイルタイプで
+`vim.treesitter.start` を呼ぶため、`FileType` イベントの再発火時には treesitter
+が再開される。これは上流 README
+のパターン(`once = true`)に準拠した挙動であり、問題が顕在化した時点で autocmd
+側の除外を検討する。
 
 ### Emacs
 
@@ -110,7 +110,8 @@ lsp-mode を使用(eglot は未設定のため触らない)。amber-lsp
 
 Emacs ではセマンティックハイライトを有効化しない(lsp-mode
 のデフォルト=無効のまま)。Emacs 側は既存の treesit font-lock (level 4)
-を維持し、kakehashi はコードブロック内の補完・ホバー・定義ジャンプのブリッジとして使う。これにより
+を維持し、kakehashi
+はコードブロック内の補完・ホバー・定義ジャンプのブリッジとして使う。これにより
 Emacs での二重ハイライトを回避する。
 
 ### 適用方法
@@ -125,21 +126,22 @@ Emacs での二重ハイライトを回避する。
 2. `kakehashi --help` と `kakehashi language status` が動作することを確認
 3. Neovim で Markdown ファイルを開き、`:checkhealth vim.lsp` または LSP
    アタッチ状態で kakehashi クライアントが接続されていることを確認
-4. Emacs (coding デーモン) で Markdown ファイルを開き、`lsp-mode`
-   が kakehashi クライアントで起動することを確認
+4. Emacs (coding デーモン) で Markdown ファイルを開き、`lsp-mode` が kakehashi
+   クライアントで起動することを確認
 
 ## 代替案
 
 ### nvfetcher + `pkgs/kakehashi/default.nix` 自前ビルド
 
-`rustPlatform.buildRustPackage` で自前定義する。ビルド方法を自分で管理できるが、上流
-flake の重複実装となり、cargoHash
-の更新コストがこちらに乗る。nvfetcher 規約の活用価値は、flake
-を持たないツールで発揮される。
+`rustPlatform.buildRustPackage`
+で自前定義する。ビルド方法を自分で管理できるが、上流 flake
+の重複実装となり、cargoHash の更新コストがこちらに乗る。nvfetcher
+規約の活用価値は、flake を持たないツールで発揮される。
 
 ### リリースバイナリを fetchurl
 
-`stdenvNoCC.mkDerivation` + GitHub Releases のアセットで最速だが、バージョン更新とハッシュ管理が完全に手動になる。
+`stdenvNoCC.mkDerivation` + GitHub Releases
+のアセットで最速だが、バージョン更新とハッシュ管理が完全に手動になる。
 
 ## 決定事項
 

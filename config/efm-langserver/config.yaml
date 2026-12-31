@@ -19,7 +19,7 @@ languages:
       # パスを起点にディスクを読むため stdin は不要。
       lint-stdin: false
       lint-formats:
-        - '%f:%l:%c:%t:%m'
+        - "%f:%l:%c:%t:%m"
       lint-source: efm-license-lint
       # 依存が未取得のままでも診断を反映させる。
       lint-ignore-exit-code: true

@@ -9,7 +9,8 @@
   config,
   pkgs,
   ...
-}: let
+}:
+let
   stateDir = "${config.home.homeDirectory}/.local/state/forgejo";
   # forgejo は起動時に internal token を app.ini へ追記するため、
   # nix store から state 配下にコピーして書き込み可能にしておく。
@@ -43,14 +44,15 @@
     [migrations]
     ALLOWED_DOMAINS = localhost,127.0.0.1,github.com
   '';
-in {
+in
+{
   # systemd の switch 時に新規/更新ユニットを起動する
   systemd.user.startServices = "sd-switch";
 
   systemd.user.services.forgejo = {
     Unit = {
       Description = "forgejo (local git forge)";
-      After = ["network.target"];
+      After = [ "network.target" ];
     };
     Service = {
       ExecStartPre = [
@@ -65,6 +67,6 @@ in {
       Restart = "on-failure";
       RestartSec = 5;
     };
-    Install.WantedBy = ["default.target"];
+    Install.WantedBy = [ "default.target" ];
   };
 }

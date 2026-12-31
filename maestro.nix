@@ -18,19 +18,25 @@
   pkgs,
   lib,
   ...
-}: let
+}:
+let
   maestroDir = "${config.home.homeDirectory}/ghq/github.com/Comamoca/maestro";
   dotfilesDir = "${config.home.homeDirectory}/.ghq/github.com/Comamoca/dotfiles";
   path = lib.makeBinPath [
     pkgs.erlang
     pkgs.rebar3
   ];
-in {
+in
+{
   systemd.user.services.maestro = {
     Unit = {
       Description = "maestro (issue-driven coding agent orchestrator)";
-      After = ["network.target" "forgejo.service" "sops-nix.service"];
-      Wants = ["forgejo.service"];
+      After = [
+        "network.target"
+        "forgejo.service"
+        "sops-nix.service"
+      ];
+      Wants = [ "forgejo.service" ];
     };
     Service = {
       WorkingDirectory = maestroDir;
@@ -47,6 +53,6 @@ in {
       Restart = "on-failure";
       RestartSec = 5;
     };
-    Install.WantedBy = ["default.target"];
+    Install.WantedBy = [ "default.target" ];
   };
 }

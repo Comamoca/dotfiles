@@ -10,8 +10,8 @@ difference is the whole point of verifying it:
 
 - it is **not** a `home.file` entry — `hmcheck files | grep agents/skills`
   returns **0** hits;
-- it is installed by an **activation step** — the generation's `activate`
-  script has an `_iNote "Activating %s" "agent-skills"` block that runs
+- it is installed by an **activation step** — the generation's `activate` script
+  has an `_iNote "Activating %s" "agent-skills"` block that runs
   `/nix/store/<hash>-skills-install/bin/skills-install`;
 - that script rsyncs a prebuilt bundle (`…-agent-skills-bundle`) with
   `--delete`, so entries present in the destination but absent from the bundle
@@ -23,11 +23,11 @@ difference is the whole point of verifying it:
 
 ## Sub-features
 
-- `home.nix` declares the sources and the two exclude patterns
-  (`skills/local`, `skills/remote.nix`, `/.system`, `/synced`).
+- `home.nix` declares the sources and the two exclude patterns (`skills/local`,
+  `skills/remote.nix`, `/.system`, `/synced`).
 - The generation carries an `agent-skills` activation step pointing at a
-  `skills-install` script, which references a `skills-install-config.json`, which
-  names the bundle and the four destinations.
+  `skills-install` script, which references a `skills-install-config.json`,
+  which names the bundle and the four destinations.
 - The bundle has 63 entries and the live `~/.agents/skills` has exactly those 63
   plus the excluded `/synced` — nothing missing, nothing extra.
 - The live managed marker's bundle equals the bundle the generation would
@@ -42,8 +42,8 @@ The user edits `skills/local/<name>/SKILL.md` or adds a `fetchurl` to
 `skills/remote.nix`, then runs `home-manager switch --flake .#Home` (there is no
 `--impure`-less shortcut here) and checks that the new skill shows up in the
 agent's skill catalog. The catalog is what an agent sees as
-`~/.agents/skills/<name>/SKILL.md` — for this very skill, the copy an agent reads
-is `verify-dotfiles` in that tree.
+`~/.agents/skills/<name>/SKILL.md` — for this very skill, the copy an agent
+reads is `verify-dotfiles` in that tree.
 
 There is no user-facing command other than the switch; that is why this feature
 is largely verified from generation content rather than by driving a process.
@@ -110,31 +110,34 @@ Evidence files: `25-agent-skills.txt`, `26-agent-skills-bundle.txt`,
 
 - **The bundle path is not in `home-files`, so `hmcheck fresh` does not cover
   it.** Everything above reads the bundle from a live
-  `.agent-skills-managed.json` and the config from the *built* generation; they
+  `.agent-skills-managed.json` and the config from the _built_ generation; they
   matched in this session, but a checkout whose `skills/` changed after the last
   switch will show the old bundle live. Compare the two bundle paths explicitly
   and report "generation would install X, live has Y" instead of a bare pass.
 - **`rsync --delete` makes this the most destructive surface in the repo.** A
-  decoy file or a deleted entry in `~/.agents/skills` is reverted (or, if it lives
-  outside the bundle and outside the two exclude patterns, *deleted*) by the next
-  activation. Never put a drive's scratch files there. `.agents/skills/` **in the
-  repo** is a different thing and is safe — but note it is not a *source* either.
-- **`skills/local` is not symlinked into place.** `~/.agents/skills/<skill>` is a
-  symlink into `…-agent-skills-source-<hash>-safe/…`, a **store copy**, so editing
-  `skills/local/grill-me/SKILL.md` does *not* change `~/.agents/skills/grill-me`
-  until a switch + re-activation. Unlike `config/niri`, there is no out-of-store
-  shortcut here; do not expect one.
-- **`~/.agents/skills` shows `drwxr-xr-x … Jan 1 1970`** and per-skill links with
-  the same epoch mtime — that is how the rsync'd symlink tree reproduces mtimes.
-  Not a corruption.
-- **`.agent-skills-managed.json` says `"schemaVersion": 1` while the generation's
-  `skills-install-config.json` says `2`.** They are different documents
-  (marker vs installer config); do not compare them wholesale, only `.bundle`.
+  decoy file or a deleted entry in `~/.agents/skills` is reverted (or, if it
+  lives outside the bundle and outside the two exclude patterns, _deleted_) by
+  the next activation. Never put a drive's scratch files there.
+  `.agents/skills/` **in the repo** is a different thing and is safe — but note
+  it is not a _source_ either.
+- **`skills/local` is not symlinked into place.** `~/.agents/skills/<skill>` is
+  a symlink into `…-agent-skills-source-<hash>-safe/…`, a **store copy**, so
+  editing `skills/local/grill-me/SKILL.md` does _not_ change
+  `~/.agents/skills/grill-me` until a switch + re-activation. Unlike
+  `config/niri`, there is no out-of-store shortcut here; do not expect one.
+- **`~/.agents/skills` shows `drwxr-xr-x … Jan 1 1970`** and per-skill links
+  with the same epoch mtime — that is how the rsync'd symlink tree reproduces
+  mtimes. Not a corruption.
+- **`.agent-skills-managed.json` says `"schemaVersion": 1` while the
+  generation's `skills-install-config.json` says `2`.** They are different
+  documents (marker vs installer config); do not compare them wholesale, only
+  `.bundle`.
 - **`.agents/skills/verify-dotfiles/` (this skill) is not part of the bundle.**
   It exists only in the working tree, so `~/.agents/skills/verify-dotfiles` will
-  not exist until it is either added to `skills/local` or committed and picked up
-  by whatever remote source the user chooses. Report that plainly rather than
+  not exist until it is either added to `skills/local` or committed and picked
+  up by whatever remote source the user chooses. Report that plainly rather than
   claiming the skill is "installed".
-- **Directory mode is `0700` on this skill's dirs** (`drwx------` on `evidence/`,
-  `proof/`, `scripts/`). Any tool that walks `~/.agents/skills` as another user —
-  or `rsync` running as a different uid — will read less than you expect.
+- **Directory mode is `0700` on this skill's dirs** (`drwx------` on
+  `evidence/`, `proof/`, `scripts/`). Any tool that walks `~/.agents/skills` as
+  another user — or `rsync` running as a different uid — will read less than you
+  expect.

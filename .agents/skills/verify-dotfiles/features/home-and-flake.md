@@ -4,8 +4,8 @@ The flake is the front door: `home.nix`, `configuration.nix`, `emacs.nix`,
 `fish.nix`, `omniroute.nix` and `packages/*.nix` are all reached through
 `nix build .#homeConfigurations.Home.activationPackage`, and that same
 derivation is what CI builds (`.github/workflows/ci.yaml`) and what a switch
-would activate. Everything else in this skill assumes this feature passes:
-if the flake does not evaluate, no other surface can be verified.
+would activate. Everything else in this skill assumes this feature passes: if
+the flake does not evaluate, no other surface can be verified.
 
 ## Sub-features
 
@@ -25,7 +25,7 @@ if the flake does not evaluate, no other surface can be verified.
 There is no app to open. The user-facing entry points are:
 
 - `home-manager switch --flake .#Home` (documented in `README.md`) — the thing
-  this feature verifies *without* running.
+  this feature verifies _without_ running.
 - `sudo nixos-rebuild switch --flake .#Home` for the NixOS side.
 - `nix flake check` / the CI job, which produce the same verdict as
   `hmcheck doctor` on a clean checkout.
@@ -71,25 +71,26 @@ Evidence files: `00-doctor.txt`, `01-home-file-attrnames.json` in
 ## Gotchas
 
 - **`nix eval` writes warnings to stderr.** A run looks broken because of
-  `warning: Git tree ... is dirty` and two `Using saved setting for
-  'extra-substituters ...'` lines. They are not errors: the tree really is
-  dirty, and the trusted-settings lines come from
+  `warning: Git tree ... is dirty` and two
+  `Using saved setting for
+  'extra-substituters ...'` lines. They are not
+  errors: the tree really is dirty, and the trusted-settings lines come from
   `~/.local/share/nix/trusted-settings.json`. Drop `2>&1 | tail` from your
   pipeline if you expect to read `--raw` output — it has no trailing newline and
   gets glued to the last warning line.
-- **`hmcheck doctor` compares *names*, not full store paths, on purpose.** The
-  profile link `~/.local/state/nix/profiles/home-manager` is a *relative* link
+- **`hmcheck doctor` compares _names_, not full store paths, on purpose.** The
+  profile link `~/.local/state/nix/profiles/home-manager` is a _relative_ link
   to `home-manager-460-link`, so a bare `readlink` returns a name that never
   equals a store path. Use `readlink -f` everywhere before comparing.
-- **`home-files` equality is not generation equality.** `hmcheck fresh`
-  compares `home-files`, which is where all dotfiles live. A change to a systemd
-  unit's *content*, an environment variable or `home.path` can leave
-  `home-files` identical while the live unit is still old — for those, also read
+- **`home-files` equality is not generation equality.** `hmcheck fresh` compares
+  `home-files`, which is where all dotfiles live. A change to a systemd unit's
+  _content_, an environment variable or `home.path` can leave `home-files`
+  identical while the live unit is still old — for those, also read
   `hmcheck units` and `systemctl --user show -p FragmentPath` (see
   [systemd-user-units.md](systemd-user-units.md)).
-- **A dirty tree is normal and it is *the* input.** `hmcheck doctor` reports
-  `head: af379bc-dirty` and the flake path is a `/nix/store/…-source` copy of the
-  working tree. The built generation therefore describes uncommitted edits —
+- **A dirty tree is normal and it is _the_ input.** `hmcheck doctor` reports
+  `head: af379bc-dirty` and the flake path is a `/nix/store/…-source` copy of
+  the working tree. The built generation therefore describes uncommitted edits —
   that is exactly why it is worth comparing against `~/`.
 - **Do not run two nix commands at once.** One was observed blocking on the
   store lock for minutes (another agent was building); wrap in `timeout 300` and

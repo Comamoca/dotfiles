@@ -1,8 +1,8 @@
 # dsh tui → dsh web attach: feasibility research
 
-Research date: 2026-10-26
-Target harness: `dsh` 0.2.1-rc.3 (`/nix/store/3amp9yg3163yz8p0lz9z06m0yjniqg0q-dsh-0.2.1-rc.3`)
-Question: can `dsh tui` attach to an already-running `dsh web` server, the way
+Research date: 2026-10-26 Target harness: `dsh` 0.2.1-rc.3
+(`/nix/store/3amp9yg3163yz8p0lz9z06m0yjniqg0q-dsh-0.2.1-rc.3`) Question: can
+`dsh tui` attach to an already-running `dsh web` server, the way
 `opencode attach` does?
 
 Verdict summary:
@@ -19,19 +19,18 @@ Verdict summary:
 
 ## 1. Why configuration cannot solve this
 
-`dsh` separates *surfaces* into separate profiles, each a separate process:
+`dsh` separates _surfaces_ into separate profiles, each a separate process:
 
-| Profile          | Bundle root               | Process            |
-| ---------------- | ------------------------- | ------------------ |
-| `~/.dsh/profiles/web`  | `dsh-web-app`       | `dsh web` server   |
-| `~/.dsh/profiles/tui`  | `@deepseek-harness-tui/dsh-tui` | `dsh tui` |
+| Profile               | Bundle root                     | Process          |
+| --------------------- | ------------------------------- | ---------------- |
+| `~/.dsh/profiles/web` | `dsh-web-app`                   | `dsh web` server |
+| `~/.dsh/profiles/tui` | `@deepseek-harness-tui/dsh-tui` | `dsh tui`        |
 
 `dsh-tui` v0.17.0 states in its README that "DSH loads in process as the
 first-party backend". `cli/args.mjs` accepts `--cwd`, `--profile`, `--patch`,
 `--dsh-bin`, `--timeout`, `--output-format`, `--session-id`, `--resume`,
-`--limit`, `--provider`, `--model`, `--permission-mode`, `-p/--print`,
-`--json`, `-c/--continue`, `--all`, `-h/--help`. There is no URL, port, or
-attach option.
+`--limit`, `--provider`, `--model`, `--permission-mode`, `-p/--print`, `--json`,
+`-c/--continue`, `--all`, `-h/--help`. There is no URL, port, or attach option.
 
 The only cross-process sharing today is the `~/.dsh` session store (append-only
 JSONL). Each session carries a `session.lock` POSIX `flock(2)` single-writer
@@ -44,7 +43,7 @@ README instructs the user to release the writer in the other process.
 `dsh-tui`'s "mixed Web+TUI profile" support is a red herring. Its
 `cordis.patch.yml` rows (`dsh-tui-webserver`, `dsh-tui-workspace`,
 `dsh-tui-code-runtime`, `dsh-tui-auth`, …) self-disable when the official
-counterpart row is enabled. That composes the Web *stack* into the same process;
+counterpart row is enabled. That composes the Web _stack_ into the same process;
 it does not make the TUI a client of a remote server. Its WebSocket usage is
 limited to the VS Code IDE channel (`DSH_TUI_IDE_PORT`, `DSH_TUI_IDE_TOKEN`,
 `~/.dsh-tui/ide/*.lock`) and the Codex backend RPC — neither touches `dsh web`.
@@ -58,23 +57,23 @@ dsh web --no-open --host 127.0.0.1 --port 14198 \
   --public-url https://dsh.comamoca.dev --trusted-host dsh.comamoca.dev
 ```
 
-with `DSH_PERMISSION_MODE=danger-full-access`. The host/port and hop
-constraints are in `home.nix` (`systemd.user.services.dsh-web`).
+with `DSH_PERMISSION_MODE=danger-full-access`. The host/port and hop constraints
+are in `home.nix` (`systemd.user.services.dsh-web`).
 
-`dsh-client-connection` admits requests against three policies: loopback,
-the listener bind IP, and each `--trusted-host` value. An advertised public URL
+`dsh-client-connection` admits requests against three policies: loopback, the
+listener bind IP, and each `--trusted-host` value. An advertised public URL
 contributes nothing to admission. Authentication is a launch token embedded in
 the module; there is no off switch.
 
 ### 2.1 Auth flow
 
-1. `dsh web` prints a URL carrying `?token=<43-char token>`
-   (recoverable via `journalctl --user -u dsh-web`).
+1. `dsh web` prints a URL carrying `?token=<43-char token>` (recoverable via
+   `journalctl --user -u dsh-web`).
 2. `GET /?token=…` answers `303 See Other` with
    `Set-Cookie: dsh-auth-<id>=v1.<payload>.<sig>; Max-Age=2592000; HttpOnly; SameSite=Strict`.
    The payload binds `authority` (`127.0.0.1:14198`) and `expiresAt` (30 days).
-3. The cookie authorizes subsequent `/` and `/api` requests. Without it,
-   `/` returns `401`.
+3. The cookie authorizes subsequent `/` and `/api` requests. Without it, `/`
+   returns `401`.
 
 Verified: unauthenticated `/` → `401`; token exchange → `303` + cookie; with
 cookie `/` → `200`.
@@ -102,23 +101,23 @@ image limit.
 Endpoint names come from `dsh-api-remotes` / `dsh-api-session-controller`. The
 Session namespace used by the Web UI:
 
-| Endpoint | Purpose |
-| -------- | ------- |
-| `session/list` | Session roster with projections (title, goal, token usage, running flag, cwd) |
-| `session/create` | Create a session (`cwd` xor `workspaceId`, optional reusable blank `sessionId`, `agentPreset`) |
-| `session/prompt` | Admit one prompt (`sessionId`, `mode: queue\|steer`, `content[]` blocks) |
-| `session/page` | Read a cold-safe, message-aligned history page (`address`, `throughSeq`, `beforeSeq`, `maxMessages`, `turnWindow`) |
-| `session/follow` | **Stream:** live session events (stream mode) |
-| `session/control` | **Stream:** live control channel (stream mode) |
-| `session/search` | Search sessions |
-| `session/cancel` | Cancel the running turn |
-| `session/fork` | Fork a session |
-| `session/rename` | Rename |
-| `session/modelCatalog` | Available providers/models + default |
-| `session/selectModel` | Switch model |
-| `session/projections` | **Stream:** projections |
-| `session/attachment` | Read a session attachment (URL) |
-| `session/updateQueue` | Edit the prompt queue |
+| Endpoint               | Purpose                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `session/list`         | Session roster with projections (title, goal, token usage, running flag, cwd)                                      |
+| `session/create`       | Create a session (`cwd` xor `workspaceId`, optional reusable blank `sessionId`, `agentPreset`)                     |
+| `session/prompt`       | Admit one prompt (`sessionId`, `mode: queue\|steer`, `content[]` blocks)                                           |
+| `session/page`         | Read a cold-safe, message-aligned history page (`address`, `throughSeq`, `beforeSeq`, `maxMessages`, `turnWindow`) |
+| `session/follow`       | **Stream:** live session events (stream mode)                                                                      |
+| `session/control`      | **Stream:** live control channel (stream mode)                                                                     |
+| `session/search`       | Search sessions                                                                                                    |
+| `session/cancel`       | Cancel the running turn                                                                                            |
+| `session/fork`         | Fork a session                                                                                                     |
+| `session/rename`       | Rename                                                                                                             |
+| `session/modelCatalog` | Available providers/models + default                                                                               |
+| `session/selectModel`  | Switch model                                                                                                       |
+| `session/projections`  | **Stream:** projections                                                                                            |
+| `session/attachment`   | Read a session attachment (URL)                                                                                    |
+| `session/updateQueue`  | Edit the prompt queue                                                                                              |
 
 Argument names are per-descriptor and not uniform. `session/list` takes
 `{ "_request": {} }` while `session/page`, `session/prompt`, `session/create`,
@@ -127,8 +126,8 @@ field names and returns `gateway/arguments-invalid` naming the missing or
 unexpected field, so the contract is self-describing at runtime.
 
 Important: `session/page` requires `throughSeq` — the inclusive log cut handed
-out by the corresponding `session/follow` opening frame. Passing `address`
-alone fails boundary validation.
+out by the corresponding `session/follow` opening frame. Passing `address` alone
+fails boundary validation.
 
 ### 2.3 Streaming
 
@@ -159,9 +158,9 @@ Connection owns the retry schedule and asks the mux to cancel the candidate
 socket before each retry, so exactly one fresh physical attempt happens per
 retry.
 
-`session/follow` sends a `snapshot` frame first (`{type:"snapshot", header:{version:4, id:…}, …}`)
-followed by incremental events. This is the whole basis for a live-updating
-attach client.
+`session/follow` sends a `snapshot` frame first
+(`{type:"snapshot", header:{version:4, id:…}, …}`) followed by incremental
+events. This is the whole basis for a live-updating attach client.
 
 Streaming methods cannot be invoked as unary: the Gateway rejects with
 `gateway/signature-invalid` ("stream Remote methods must be opened through the
@@ -172,13 +171,12 @@ stream carrier"). Unary methods cannot be opened on the mux.
 Every call names a Peer. The Gateway injects `remoteAccess` and resolves the
 resources a call touches, then asks
 `ctx.remoteAccess.decide({ principal, action, resources, args })` unless the
-caller's principal *is* the owner. A refused call throws
-`remote-access/denied` before it activates any Session. Owner calls skip
-resource resolution entirely.
+caller's principal _is_ the owner. A refused call throws `remote-access/denied`
+before it activates any Session. Owner calls skip resource resolution entirely.
 
 Consequence: a local client on the Web instance's own Peer is the owner and
-needs no extra policy work; a non-owner principal would need an
-`remote-access` policy written for it.
+needs no extra policy work; a non-owner principal would need an `remote-access`
+policy written for it.
 
 ## 3. Live verification
 
@@ -194,7 +192,8 @@ observed responses, not inferences from types.
    `routableProviders ["opencode-go","omniroute"]`, full model groups.
 4. `POST /api/session/page` with
    `{"request":{"address":{"kind":"session","sessionId":…},"maxMessages":5,"throughSeq":0}}`
-   → `ok: true`, `records[]` beginning with `{"type":"event","event":{"type":"permission/preset","seq":0,…}}`.
+   → `ok: true`, `records[]` beginning with
+   `{"type":"event","event":{"type":"permission/preset","seq":0,…}}`.
 5. WebSocket upgrade on `/api/remote.mux` → `101`.
 6. `session/follow` open on that socket → first frame
    `{"type":"item","value":{"type":"snapshot","header":{"version":4,"id":"session-…"}}}`
@@ -213,18 +212,17 @@ one, render history, stream new events, send prompts.
 
 - Cost: moderate; the protocol is proven and the code surface is one file plus a
   TUI layer if wanted.
-- Risk: the API is not a public compatibility contract. `dsh` is at
-  `0.2.1-rc.3` and predicate names, arg shapes, and projections may change
-  between releases. A hand-rolled client is pinned to whatever version is
-  installed.
+- Risk: the API is not a public compatibility contract. `dsh` is at `0.2.1-rc.3`
+  and predicate names, arg shapes, and projections may change between releases.
+  A hand-rolled client is pinned to whatever version is installed.
 - No `dsh` changes, so no patch to carry across upgrades.
 - Auth needs the launch token, recoverable from `journalctl`. Token rotation on
   restart implies a re-exchange step, or caching the 30-day cookie.
 
 ### Option B — fork `dsh-tui` and swap the backend
 
-Replace its in-process DSH backend adapter with a remote HTTP/WebSocket
-backend. Keeps the existing React/Ink rendering, keybindings, and dialogs.
+Replace its in-process DSH backend adapter with a remote HTTP/WebSocket backend.
+Keeps the existing React/Ink rendering, keybindings, and dialogs.
 
 - Cost: high and ongoing. Upstream (`github.com/ccch1mneyyy/dsh-TUI`) moves
   quickly at v0.17.0, and the adapter is the part most likely to break.
@@ -238,47 +236,48 @@ Codex RPC prove it can talk to a remote process). An attach mode upstream is
 architecturally coherent: the backend interface would gain a remote
 implementation.
 
-- Cost: writing a proposal and a patch against a third-party repo, then
-  waiting on its maintainer.
+- Cost: writing a proposal and a patch against a third-party repo, then waiting
+  on its maintainer.
 - Benefit: no local fork, benefits all users, survives upstream releases.
 - This is the only option that ends with a maintained attach mode rather than a
   private one.
 
 ### Comparison
 
-| | A: standalone CLI | B: fork dsh-tui | C: upstream |
-| --- | --- | --- | --- |
-| Initial cost | Low–medium | High | Medium |
-| Ongoing cost | Bump on `dsh` upgrades | Continuous merge burden | Near zero |
-| UX fidelity | Whatever we build | Full TUI | Full TUI |
-| Touches dsh or dsh-tui | No | Yes (fork) | Yes (PR) |
-| Blocks on third party | No | No | Yes |
+|                        | A: standalone CLI      | B: fork dsh-tui         | C: upstream |
+| ---------------------- | ---------------------- | ----------------------- | ----------- |
+| Initial cost           | Low–medium             | High                    | Medium      |
+| Ongoing cost           | Bump on `dsh` upgrades | Continuous merge burden | Near zero   |
+| UX fidelity            | Whatever we build      | Full TUI                | Full TUI    |
+| Touches dsh or dsh-tui | No                     | Yes (fork)              | Yes (PR)    |
+| Blocks on third party  | No                     | No                      | Yes         |
 
 ## 5. Constraints that any option must respect
 
-- **Trust boundary.** The Web instance runs `DSH_PERMISSION_MODE=danger-full-access`
-  and is reachable at `dsh.comamoca.dev` through a Cloudflare Tunnel, guarded by
-  a Cloudflare Access app (IdP Cloudflare, allow-list `comamoca.dev@gmail.com`,
-  24 h session). DSH's own launch token is deliberately retained as a second
-  layer. An attach client that stores or forwards that cookie hands owner-level
-  RCE to whatever can read it — cookie files must be `0600`, never logged.
+- **Trust boundary.** The Web instance runs
+  `DSH_PERMISSION_MODE=danger-full-access` and is reachable at
+  `dsh.comamoca.dev` through a Cloudflare Tunnel, guarded by a Cloudflare Access
+  app (IdP Cloudflare, allow-list `comamoca.dev@gmail.com`, 24 h session). DSH's
+  own launch token is deliberately retained as a second layer. An attach client
+  that stores or forwards that cookie hands owner-level RCE to whatever can read
+  it — cookie files must be `0600`, never logged.
 - **Keep the bind on `127.0.0.1`.** The loopback bind is what keeps the token
   exchange off the network.
 - **Do not remove the session lock.** The `flock` fence is the only thing
-  preventing two writers from corrupting one session log. A remote client
-  avoids the problem by design (the Web process stays the sole writer), which
-  is a genuine argument in favour of attach over "open the same session in both".
+  preventing two writers from corrupting one session log. A remote client avoids
+  the problem by design (the Web process stays the sole writer), which is a
+  genuine argument in favour of attach over "open the same session in both".
 - **Never hand-edit OmniRoute model lists.** If an attach client exposes model
   selection it should read `session/modelCatalog`, not embed a list.
 
 ## 6. Recommendation
 
-Pick **Option A** if the goal is a working attach now with contained risk;
-pick **Option C** if the goal is to have attach permanently and the fork in
-Option B is unacceptable.
+Pick **Option A** if the goal is a working attach now with contained risk; pick
+**Option C** if the goal is to have attach permanently and the fork in Option B
+is unacceptable.
 
-Option B is the only one that reproduces `opencode attach`'s exact UX, and it
-is also the most expensive to keep working. Given that the protocol is already
+Option B is the only one that reproduces `opencode attach`'s exact UX, and it is
+also the most expensive to keep working. Given that the protocol is already
 proven and self-describing at runtime, Option A reaches a usable attach client
 without owning a fork.
 

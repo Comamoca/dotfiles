@@ -12,8 +12,8 @@ current session. Concretely:
 
 - `XDG_CACHE_HOME` is writable (`/tmp/nixcache`); `~/.cache/nix` is read-only on
   this host and any nix command without the override fails.
-- `nix`, `jq`, `fish`, `emacsclient` and `systemctl --user` exist. `python3` does
-  not — do not reach for it.
+- `nix`, `jq`, `fish`, `emacsclient` and `systemctl --user` exist. `python3`
+  does not — do not reach for it.
 - `.agents/skills/verify-dotfiles/proof/result-homeConfigurations.Home.activationPackage`
   exists, i.e. `hmcheck build` has run at least once this session.
 - The user session is up (`systemctl --user is-active emacs@coding.service`
@@ -29,7 +29,7 @@ instead of a result.
   `hmcheck resolve`) or in the process that consumes it, never when it merely
   appears in the file you edited.
 - **Freshness first.** `hmcheck fresh` decides where a drive may read from.
-  `FRESH` → `~/` is trustworthy. `STALE` → everything under `~/` shows the *old*
+  `FRESH` → `~/` is trustworthy. `STALE` → everything under `~/` shows the _old_
   configuration; drive `proof/.../home-files/...` via `hmcheck resolve` and
   record the divergence. Reading a new behaviour out of `~/` on a `STALE`
   checkout is the single easiest way to produce a false pass.
@@ -69,25 +69,26 @@ inside the verification run.
 Each file is named after the surface (`home-and-flake.md`,
 `out-of-store-symlinks.md`, …) and contains exactly these four H2s, in order:
 
-| H2                                | Contains                                                                                        |
-| --------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `Sub-features`                    | The individually observable behaviours on this surface, as short bullets                         |
-| `How to get to it (user POV)`     | What the user does or sees: which key, which file, which unit, which command they would run      |
-| `Driving it with <harness>`       | The exact commands to run, in order, with the output line that decides PASS, and the evidence file |
-| `Gotchas`                         | Traps found the hard way: false failures, host-specific quirks, things that look like a pass     |
+| H2                            | Contains                                                                                           |
+| ----------------------------- | -------------------------------------------------------------------------------------------------- |
+| `Sub-features`                | The individually observable behaviours on this surface, as short bullets                           |
+| `How to get to it (user POV)` | What the user does or sees: which key, which file, which unit, which command they would run        |
+| `Driving it with <harness>`   | The exact commands to run, in order, with the output line that decides PASS, and the evidence file |
+| `Gotchas`                     | Traps found the hard way: false failures, host-specific quirks, things that look like a pass       |
 
-`<harness>` names what actually does the driving — `hmcheck`, `systemctl
+`<harness>` names what actually does the driving — `hmcheck`,
+`systemctl
 --user`, `emacsclient`, `fish`, `nix eval`.
 
 ## Index
 
-| File                                                   | Drives through                   | One-line check                                             |
-| ------------------------------------------------------ | -------------------------------- | ---------------------------------------------------------- |
-| [home-and-flake.md](home-and-flake.md)                 | `nix eval`, `hmcheck`            | the flake evaluates and the activation package builds      |
-| [out-of-store-symlinks.md](out-of-store-symlinks.md)   | `readlink`, `fish`               | editing `config/…` reaches `~/…` without a switch          |
-| [systemd-user-units.md](systemd-user-units.md)         | `hmcheck units`, `systemctl --user` | the unit you changed is installed and the one that runs    |
-| [agent-skills.md](agent-skills.md)                     | `hmcheck`, bundle inspection     | `~/.agents/skills` is the bundle the generation installs   |
-| [emacs-daemons.md](emacs-daemons.md)                   | `emacsclient`, `systemctl --user` | the `coding` daemon runs the wrapper from the generation   |
+| File                                                 | Drives through                      | One-line check                                           |
+| ---------------------------------------------------- | ----------------------------------- | -------------------------------------------------------- |
+| [home-and-flake.md](home-and-flake.md)               | `nix eval`, `hmcheck`               | the flake evaluates and the activation package builds    |
+| [out-of-store-symlinks.md](out-of-store-symlinks.md) | `readlink`, `fish`                  | editing `config/…` reaches `~/…` without a switch        |
+| [systemd-user-units.md](systemd-user-units.md)       | `hmcheck units`, `systemctl --user` | the unit you changed is installed and the one that runs  |
+| [agent-skills.md](agent-skills.md)                   | `hmcheck`, bundle inspection        | `~/.agents/skills` is the bundle the generation installs |
+| [emacs-daemons.md](emacs-daemons.md)                 | `emacsclient`, `systemctl --user`   | the `coding` daemon runs the wrapper from the generation |
 
 Verified end to end in one session on 2026-10-27 (HEAD `af379bc-dirty`, live
 generation `sxx4pl2v…`, built generation identical). The full transcript is in

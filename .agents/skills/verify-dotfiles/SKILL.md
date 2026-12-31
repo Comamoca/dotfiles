@@ -20,8 +20,8 @@ units are at runtime. So verifying a change means proving three links, in order:
    the new behaviour.
 
 Never skip link 3 by pointing at your own source file: the point of the check is
-that the *generation* carries the change, not that the file you edited
-contains the text you typed.
+that the _generation_ carries the change, not that the file you edited contains
+the text you typed.
 
 Most of this skill is **read-only**. A full `home-manager switch` mutates the
 user's live desktop (restarts units, rewrites `~/.config`) and is usually
@@ -58,8 +58,8 @@ test -x "$L/activate" && readlink -f "$L/home-files" && readlink -f "$L/home-fil
 A `warning: Git tree ... is dirty` line on stderr is normal here — this checkout
 is routinely dirty. It is not an error; see Gotchas.
 
-`nix flake metadata`, `nix eval`, `nix build` and anything that only *reads*
-can be run at will. `home-manager switch` / `nixos-rebuild switch` are the only
+`nix flake metadata`, `nix eval`, `nix build` and anything that only _reads_ can
+be run at will. `home-manager switch` / `nixos-rebuild switch` are the only
 mutating commands, and this skill never runs them.
 
 ## Doctor
@@ -101,15 +101,15 @@ Then the one-line form:
 Read `fresh` before every drive. `FRESH` means `proof/`'s `home-files` **is**
 the store path the live `$HOME` resolves through, so anything observable under
 `~/` is evidence about this checkout's `home.nix`. `STALE` means the checkout
-changed since the last activation: files under `~/` still show the *old*
+changed since the last activation: files under `~/` still show the _old_
 configuration, so drives must go through `hmcheck resolve REL`
 (`proof/.../home-files/REL`) and you must record the divergence — do not read
 the new behaviour out of `~/` and call it a pass.
 
-`hashT` caveat: `hmcheck fresh` compares `home-files`, not the whole
-generation. Activation-side changes (systemd unit content, environment
-variables, `home.path`) can leave `home-files` identical while the live system
-is still old. For those, also check `hmcheck units` and
+`hashT` caveat: `hmcheck fresh` compares `home-files`, not the whole generation.
+Activation-side changes (systemd unit content, environment variables,
+`home.path`) can leave `home-files` identical while the live system is still
+old. For those, also check `hmcheck units` and
 `systemctl --user show -p FragmentPath` (see the systemd-services feature).
 
 `hmcheck doctor` exits non-zero if `XDG_CACHE_HOME` is not under `/tmp`, if
@@ -150,7 +150,7 @@ systemctl --user is-active emacs@coding.service dsh-web.service
 ```
 
 **4. Runtime by construction** — edit a repo file behind an out-of-store
-symlink, observe it through the *live* `~/` path, then restore. This proves the
+symlink, observe it through the _live_ `~/` path, then restore. This proves the
 whole wiring without a switch:
 
 ```bash
@@ -172,22 +172,22 @@ itself (a package, an Emacs build, a derivation):
 ```
 
 Never `home-manager switch` as part of verification. If a journey genuinely
-cannot be observed without activating (see the feature files), report it as
-NOT VERIFIED with the reason — do not activate, and do not water the journey
-down to something that passes.
+cannot be observed without activating (see the feature files), report it as NOT
+VERIFIED with the reason — do not activate, and do not water the journey down to
+something that passes.
 
 Each drive surface has a feature file under [`features/`](features/README.md)
 with the full journey, the deciding output line and its own gotchas. Read the
 one that matches the change before driving by hand; the index also states the
 baseline preconditions and the pass/skip reporting contract.
 
-| Feature               | Feature file                                               | Drive through                                        |
-| --------------------- | ---------------------------------------------------------- | ---------------------------------------------------- |
-| Home and flake        | [home-and-flake.md](features/home-and-flake.md)             | `nix eval`, `hmcheck doctor/build/fresh`              |
-| Out-of-store symlinks | [out-of-store-symlinks.md](features/out-of-store-symlinks.md) | `readlink -f ~/...`, `fish -c`, `cmp` vs `config/`   |
-| systemd user units    | [systemd-user-units.md](features/systemd-user-units.md)     | `hmcheck units`, `systemctl --user is-active/enabled` |
-| Agent skills          | [agent-skills.md](features/agent-skills.md)                 | activation step + bundle, `~/.agents/skills`          |
-| Emacs daemons         | [emacs-daemons.md](features/emacs-daemons.md)               | `emacsclient -s coding -e ...`, `systemctl --user`    |
+| Feature               | Feature file                                                  | Drive through                                         |
+| --------------------- | ------------------------------------------------------------- | ----------------------------------------------------- |
+| Home and flake        | [home-and-flake.md](features/home-and-flake.md)               | `nix eval`, `hmcheck doctor/build/fresh`              |
+| Out-of-store symlinks | [out-of-store-symlinks.md](features/out-of-store-symlinks.md) | `readlink -f ~/...`, `fish -c`, `cmp` vs `config/`    |
+| systemd user units    | [systemd-user-units.md](features/systemd-user-units.md)       | `hmcheck units`, `systemctl --user is-active/enabled` |
+| Agent skills          | [agent-skills.md](features/agent-skills.md)                   | activation step + bundle, `~/.agents/skills`          |
+| Emacs daemons         | [emacs-daemons.md](features/emacs-daemons.md)                 | `emacsclient -s coding -e ...`, `systemctl --user`    |
 
 Note the odd one out: `~/.agents/skills` is **not** a `home.file` entry
 (`hmcheck files` has 0 hits for it). It is an activation step that rsyncs a
@@ -213,7 +213,7 @@ lifetime:
 
 Create one evidence directory per session, numbered files in the order you ran
 them, with a self-describing suffix (`-before`, `-after`, `-restored`,
-`-cleanup`). Capture the commands' *output*, not a summary — the point is that
+`-cleanup`). Capture the commands' _output_, not a summary — the point is that
 someone can re-read the run and see exactly what was printed.
 
 ```bash
@@ -256,16 +256,16 @@ Also undo anything a drive touched:
 One helper, `scripts/hmcheck`, ~200 lines of bash, read-only except for
 `proof/`:
 
-| Command                      | What it does                                                             |
-| ---------------------------- | ------------------------------------------------------------------------ |
-| `hmcheck doctor`             | Checkout/flake/eval/live-state report; exits 1 on a real blocker          |
-| `hmcheck build [ATTR]`       | `nix build ATTR --out-link proof/result-<slug>`, default activationPackage |
-| `hmcheck files [--json]`     | Every file/symlink in the built generation's `home-files`                 |
-| `hmcheck units [--json]`     | systemd user units/timers the generation would install                   |
-| `hmcheck resolve REL`        | Store path the build puts at `~/REL`, without touching `~/`              |
-| `hmcheck fresh`              | Is the built generation the one `~/` uses? (exit 1 when stale)           |
-| `hmcheck live-vs-proof`      | `diff` of symlinks between built and live `home-files`                   |
-| `hmcheck cleanup`            | Remove the `proof/result-*` gc roots                                     |
+| Command                  | What it does                                                               |
+| ------------------------ | -------------------------------------------------------------------------- |
+| `hmcheck doctor`         | Checkout/flake/eval/live-state report; exits 1 on a real blocker           |
+| `hmcheck build [ATTR]`   | `nix build ATTR --out-link proof/result-<slug>`, default activationPackage |
+| `hmcheck files [--json]` | Every file/symlink in the built generation's `home-files`                  |
+| `hmcheck units [--json]` | systemd user units/timers the generation would install                     |
+| `hmcheck resolve REL`    | Store path the build puts at `~/REL`, without touching `~/`                |
+| `hmcheck fresh`          | Is the built generation the one `~/` uses? (exit 1 when stale)             |
+| `hmcheck live-vs-proof`  | `diff` of symlinks between built and live `home-files`                     |
+| `hmcheck cleanup`        | Remove the `proof/result-*` gc roots                                       |
 
 It derives the repo root with `git rev-parse --show-toplevel` and `pwd -P`, so
 it does not matter whether you call it by path from inside or outside the repo.
@@ -280,7 +280,7 @@ Gotchas that cost real time while writing this skill:
   function and `timeout 300 nixq ...` fails with `failed to run command 'nixq'`.
 - `nix eval` warnings go to **stderr**; `2>&1 | tail` makes a successful eval
   look like output soup, and `--raw` output has no trailing newline.
-- `readlink` on `~/.local/state/nix/profiles/home-manager` returns a *relative*
+- `readlink` on `~/.local/state/nix/profiles/home-manager` returns a _relative_
   name (`home-manager-460-link`); always use `readlink -f` before comparing.
 - Only one process at a time should run nix: another agent's build holds the
   store lock and `nix build` will block instead of failing. Run nix serially.
