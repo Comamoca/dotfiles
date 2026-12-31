@@ -26,6 +26,18 @@ let
   # 固定 sha256 で fetchTarball しており、上流が進むたびに hash mismatch で
   # 評価全体が壊れていた。更新は `nix flake update nixpkgs-unstable` で行う。
   unstable-pkgs = inputs.nixpkgs-unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system};
+
+  # ACPI EC の _Q01.CHRG が BIOS に無い機種 (Dynabook G83) では、EC イベントの
+  # たびに udev の power_supply change が飛ぶ。そのまま再起動すると systemd の
+  # start-limit-hit で failed になるので、3 秒後に 1 回だけ再起動するよう
+  # transient timer で debounce する。同名 timer が既にあるときの systemd-run の
+  # 失敗は「再起動が予約済み」の意味なので無視する。
+  powerProfileAutoTrigger = pkgs.writeShellScript "power-profile-auto-trigger" ''
+    ${config.systemd.package}/bin/systemd-run --quiet --collect --no-block \
+      --unit=power-profile-auto-debounce --on-active=3 \
+      ${config.systemd.package}/bin/systemctl --no-block restart power-profile-auto.service \
+      >/dev/null 2>&1 || true
+  '';
 in
 {
   imports = [
@@ -378,28 +390,58 @@ in
   # 電源状態に合わせて power-profiles-daemon のプロファイルを自動で切り替える。
   # AC 接続中は performance、バッテリー駆動中は power-saver。
   # udev の power_supply イベント (抜き差し)、起動時、復帰時に判定し直す。
+  # この機種は ACPI EC の _Q01.CHRG が BIOS に無く、EC イベントごとにカーネルが
+  # AE_NOT_FOUND を出しつつ power_supply の change を連発する (2027-01-01 の 24h で
+  # カーネルエラー 10,211 行、再起動要求 515 回)。udev からの再起動は debounce し、
+  # ユニットの start-limit も debounce 後の最大 20 回/分に収まるよう緩める。
   services.power-profiles-daemon.enable = true;
   systemd.services.power-profile-auto = {
     description = "Switch power profile by AC adapter state";
     after = [ "power-profiles-daemon.service" ];
     wants = [ "power-profiles-daemon.service" ];
     wantedBy = [ "multi-user.target" ];
+    # 既定の 5 回 / 10 秒だと burst 中に start-limit-hit で failed になり、
+    # 復旧しないままイベントだけが増え続ける。
+    startLimitIntervalSec = 60;
+    startLimitBurst = 30;
     serviceConfig.Type = "oneshot";
     script = ''
-      online=0
-      for ps in /sys/class/power_supply/*; do
-        if [ "$(cat "$ps/type" 2>/dev/null)" = Mains ] \
-          && [ "$(cat "$ps/online" 2>/dev/null)" = 1 ]; then
-          online=1
+      # EC イベントの直後は Mains の online が一瞬 0 と読める (実測: 1 秒後に 1 へ戻る)。
+      # 1 秒あけて 2 回読み、一致したときだけその値を使う。
+      read_online() {
+        local online=0
+        for ps in /sys/class/power_supply/*; do
+          if [ "$(cat "$ps/type" 2>/dev/null)" = Mains ] \
+            && [ "$(cat "$ps/online" 2>/dev/null)" = 1 ]; then
+            online=1
+          fi
+        done
+        echo "$online"
+      }
+
+      stable=""
+      for _ in 1 2 3; do
+        first=$(read_online)
+        sleep 1
+        second=$(read_online)
+        if [ "$first" = "$second" ]; then
+          stable=$second
+          break
         fi
       done
-      if [ "$online" = 1 ]; then profile=performance; else profile=power-saver; fi
+
+      if [ -z "$stable" ]; then
+        echo "AC online is unstable; leaving the power profile unchanged"
+        exit 0
+      fi
+
+      if [ "$stable" = 1 ]; then profile=performance; else profile=power-saver; fi
       ${config.services.power-profiles-daemon.package}/bin/powerprofilesctl set "$profile"
-      echo "AC online=$online -> $profile"
+      echo "AC online=$stable -> $profile"
     '';
   };
   services.udev.extraRules = ''
-    SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ACTION=="change", RUN+="${pkgs.systemd}/bin/systemctl --no-block restart power-profile-auto.service"
+    SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ACTION=="change", RUN+="${powerProfileAutoTrigger}"
   '';
 
   services.logind.settings.Login.HandlePowerKey = "ignore";
