@@ -3875,10 +3875,10 @@ holds the source file.  Posts without a title are skipped.
 Return a list of (TITLE . FILE) in buffer order."
   (with-current-buffer buffer
     (org-ql-select buffer `(heading ,@(split-string query "\\s-+" t))
-                   :action (lambda ()
-                             (cons (substring-no-properties
-                                    (org-get-heading 'no-tags 'no-todo))
-                                   (org-entry-get nil "BLOG_FILE"))))))
+      :action (lambda ()
+                (cons (substring-no-properties
+                       (org-get-heading 'no-tags 'no-todo))
+                      (org-entry-get nil "BLOG_FILE"))))))
 
 (defun my/blog-search-titles (query)
   "Search blog post titles matching QUERY with org-ql.
@@ -3904,19 +3904,19 @@ Return a list of (TITLE . FILE) in file name order."
     (unwind-protect
         (let* ((collection
                 (consult--dynamic-collection
-                 (lambda (input)
-                   (clrhash files)
-                   (mapcar (lambda (m)
-                             (let ((candidate (format "%s (%s)"
-                                                      (car m)
-                                                      (file-name-base (cdr m)))))
-                               (puthash candidate (cdr m) files)
-                               candidate))
-                           (my/blog--search-titles-in buffer input)))
-                 :min-input 0
-                 :throttle 0.05
-                 :debounce 0.05
-                 :highlight t))
+                    (lambda (input)
+                      (clrhash files)
+                      (mapcar (lambda (m)
+				(let ((candidate (format "%s (%s)"
+							 (car m)
+							 (file-name-base (cdr m)))))
+				  (puthash candidate (cdr m) files)
+				  candidate))
+                              (my/blog--search-titles-in buffer input)))
+                  :min-input 0
+                  :throttle 0.05
+                  :debounce 0.05
+                  :highlight t))
                (file (consult--read collection
                                     :prompt "Blog title: "
                                     :sort nil
