@@ -66,12 +66,23 @@ export const FRAME = {
   buttonsRight: 6,
 } as const;
 
+// dotfiles: ウィンドウのタイトルバー (アイコン・題名・最小化/最大化/閉じる) を
+// 描かない。タイル表示では 36px をクライアントの高さに回せる。フローティングの
+// 移動は Super+ドラッグ (index.tsx の bindWindowMoveModifier)、閉じるのは
+// Super+Q、最大化は Super+M、フローティングの切り替えは Super+Shift+Space。
+// 戻すときは true にする (window-manager.ts の TITLEBAR_GRAB_Y は
+// FRAME.titleBar のまま)。
+export const SHOW_TITLE_BAR: boolean = false;
+
+// dotfiles: ShojiWM (backend/text.rs の attrs_for_spec) は配列の先頭の 1 つしか
+// 使わず、無いフォントだと cosmic-text の代替 (このマシンでは筆記体) になる。
+// 上流の先頭 "Roboto Flex" はこのマシンに無い。niri セッションの見た目に揃え、
+// fontconfig の sans-serif (configuration.nix の fonts.fontconfig.defaultFonts)
+// で、DMS の既定 "Google Sans Flex" が無いときに使われる Noto Sans CJK JP を
+// 先頭にする (日本語のタイトルもこれで描ける)。
 export const UI_FONT: string[] = [
-  "Roboto Flex",
-  "Google Sans",
-  "Roboto",
-  "Noto Sans",
   "Noto Sans CJK JP",
+  "Noto Sans",
   "Noto Color Emoji",
 ];
 
@@ -182,7 +193,9 @@ export function usesClientDecoration(decoration: WindowDecorationState): boolean
 
 /** How far the frame reaches above the client: the title bar, or nothing. */
 function titleBarHeight(window: WaylandWindow): number {
-  return usesClientDecoration(window.decoration.peek()) ? 0 : FRAME.titleBar;
+  return SHOW_TITLE_BAR && !usesClientDecoration(window.decoration.peek())
+    ? FRAME.titleBar
+    : 0;
 }
 
 /** The frame rect around a window's client, for the window manager. */
@@ -504,10 +517,18 @@ export function Md3Frame(options: FrameOptions): CompositionRenderable {
       paint={borderPaint(window)}
       interaction={{ resizeHitArea: maximized ? NO_RESIZE : FRAME_RESIZE }}
     >
-      {frosted(options, [
-        <TitleBar window={window} alpha={TITLE_BAR_ALPHA < 1 && options.backdropless() ? 1 : TITLE_BAR_ALPHA} />,
-        <ClientWindow />,
-      ])}
+      {frosted(
+        options,
+        SHOW_TITLE_BAR
+          ? [
+              <TitleBar
+                window={window}
+                alpha={TITLE_BAR_ALPHA < 1 && options.backdropless() ? 1 : TITLE_BAR_ALPHA}
+              />,
+              <ClientWindow />,
+            ]
+          : [<ClientWindow />],
+      )}
     </WindowBorder>
   );
 }
