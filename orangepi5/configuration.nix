@@ -105,6 +105,10 @@ in
         "sd_mod"
         "mmc_block"
         "nvme"
+        # M.2 (pcie2x1l2) の PHY。PCIe コントローラ (pcie-dw-rockchip)・
+        # regulator-fixed・gpio/pinctrl-rockchip は組み込みだが、これだけは
+        # モジュールなので、initrd で NVMe を見るには明示的に入れる必要がある。
+        "phy_rockchip_naneng_combphy"
       ];
       kernelModules = [ ];
     };
@@ -124,7 +128,73 @@ in
       "console=tty1"
       "console=ttyS2,1500000"
       "earlycon=uart8250,mmio32,0xfeb50000"
+      # M.2 NVMe (Samsung PM991a) の省電力を切る。2026-11-19 に mkfs 中の
+      # 連続書き込みで I/O timeout → controller reset 失敗 (CSTS=0x1,
+      # "not ready 65535ms after FLR; giving up") → デバイス dead になった。
+      # その時点で APST 有効・ASPM L1 有効だったので、両方を外して切り分ける。
+      "nvme_core.default_ps_max_latency_us=0"
+      "pcie_aspm=off"
     ];
+  };
+
+  # M.2 (PCIe 2.0 x1, pcie2x1l2) の 3.3V 電源スイッチのピンを直す。
+  # mainline の rk3588s-orangepi-5.dts は vcc3v3_pcie20 の enable を
+  # GPIO0_C5 (評価ボードの配線) にしているが、実機の M.2 電源スイッチは
+  # GPIO2_A1 につながっている。そのままだと SSD に電源が入らず、
+  # `rockchip-dw-pcie a41000000.pcie: Device found, but not active` で
+  # リンクが上がらない (lspci に NVMe が出ない)。
+  # 2026-11-18 実測: GPIO2_A1 を手で High にした直後に DLActive+ (5GT/s x1)
+  # になり、Samsung PM991a が nvme0 として列挙された。
+  # 参考: https://forum.armbian.com/topic/61753-orangepi-5-nvme-pcie-voltage-regulator-gpio-bug/
+  # 書式は <&gpio2 RK_PA1 GPIO_ACTIVE_HIGH> と同じ (RK_PA1 = 1, ACTIVE_HIGH = 0)。
+  hardware.deviceTree.overlays = [
+    {
+      name = "orangepi5-m2-power-gpio";
+      dtsText = ''
+        /dts-v1/;
+        /plugin/;
+
+        / {
+          compatible = "xunlong,orangepi-5";
+        };
+
+        &vcc3v3_pcie20 {
+          gpios = <&gpio2 1 0>;
+        };
+      '';
+    }
+  ];
+
+  # M.2 NVMe (Samsung PM991a 256GB) をデータ用に使う。
+  # nofail なので SSD が無い・認識しない場合も起動は止まらない。
+  # パーティション: nvme0n1p1 = NVME_NIX (100G, /nix 移行用), nvme0n1p2 = NVME_DATA。
+  #
+  # neededForBoot は /nix を NVMe に移す前の検証用に入れたもの。initrd で
+  # NVMe がマウントできることを nofail 付きで確かめた (2026-11-20: 起動 4.67s、
+  # switch-root 前に Mounted /sysroot/data)。
+  fileSystems."/data" = {
+    device = "/dev/disk/by-label/NVME_DATA";
+    neededForBoot = true;
+    fsType = "ext4";
+    options = [
+      "noatime"
+      "nofail"
+      "x-systemd.device-timeout=10s"
+    ];
+  };
+
+  # Nix ストアを NVMe (NVME_NIX, 100G) に置く。U-Boot・/boot・ルートは SD のまま。
+  # /nix は stage 2 の init 自体が置かれているので nofail にはできない。NVMe が
+  # 見えないと initrd の緊急シェルで止まる。その場合は U-Boot の extlinux メニュー
+  # (HDMI かシリアル) でこの変更より前の世代を選ぶ。SD 側の元の /nix は消して
+  # いないので、古い世代はこのマウントなしでそのまま起動する。
+  # 移行手順: 稼働中に rsync -aHAX で /nix を写し、`deploy --boot` の後で
+  # nix-daemon を止めて最終同期、再起動。
+  fileSystems."/nix" = {
+    device = "/dev/disk/by-label/NVME_NIX";
+    fsType = "ext4";
+    neededForBoot = true;
+    options = [ "noatime" ];
   };
 
   orangepi5.image = {
