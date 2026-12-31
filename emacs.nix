@@ -460,6 +460,19 @@ let
     ];
   };
 
+  textui = pkgs.emacsPackages.trivialBuild {
+    pname = "textui";
+    version = "main";
+    src = sources.textui.src;
+  };
+
+  md-mode = pkgs.emacsPackages.trivialBuild {
+    pname = "md-mode";
+    version = "main";
+    src = sources.md-mode.src;
+    buildInputs = [ textui ];
+  };
+
   # LispM (lispm-agent) は 4 つのリポジトリに分かれている。本体の
   # lispm-agent と、依存の lispm-ui / lispm-kernel / lispm-auth。
   #
@@ -892,11 +905,13 @@ in
 
     pdf-tools
     minimail
-    zen-mode
+    olivetti
 
     yaml
     async
     herdr
+    textui
+    md-mode
 
     # LispM (Emacs の中で動く AI エージェント)
     nerd-icons
