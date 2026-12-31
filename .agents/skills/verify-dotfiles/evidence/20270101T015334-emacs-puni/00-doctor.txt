@@ -1,0 +1,30 @@
+== checkout
+repo:     /home/coma/.ghq/github.com/Comamoca/dotfiles
+head:     b3d9e8c-dirty
+nix:      nix (Nix) 2.34.9+2
+cache:    /tmp/nixcache
+
+== flake
+path:          /nix/store/xb2512r5si6kx315gzj943sdqm2g4df8-source
+dirty:         b3d9e8c-dirty
+last_modified: 2026-12-31T16:53:24Z
+
+== configuration attrs (evaluation only, no build)
+activation:    /nix/store/9szwjqp2kv1rky0384f9qc72kkrr1sy1-home-manager-generation.drv
+username:      coma
+homeDirectory: /home/coma
+stateVersion:  24.05
+
+== live state
+profile link:  07mk3nckf1n2gg6s7yqhiixv63d29h79-home-manager-generation
+gcroots:       07mk3nckf1n2gg6s7yqhiixv63d29h79-home-manager-generation
+emacs@coding:  active
+proof result:  07mk3nckf1n2gg6s7yqhiixv63d29h79-home-manager-generation
+
+== proof results vs live
+  live home-files:  yjzaza5sqvi11v580b8n5ff740hpp3ir-home-manager-files
+  built home-files: yjzaza5sqvi11v580b8n5ff740hpp3ir-home-manager-files
+MATCH: the built generation's home-files IS what the live /home/coma already points at.
+       Everything observable under ~/ therefore proves this checkout's home.nix.
+
+DOCTOR: OK

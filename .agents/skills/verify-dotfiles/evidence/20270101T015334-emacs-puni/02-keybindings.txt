@@ -1,0 +1,2 @@
+(:SPCps puni-slurp-forward :SPCpb puni-barf-forward :MSPC puni-raise
+	:Cu evil-scroll-up :wk t)

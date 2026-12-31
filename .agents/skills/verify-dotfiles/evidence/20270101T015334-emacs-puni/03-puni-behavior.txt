@@ -1,0 +1,5 @@
+(:slurp
+ #("(foo bar (baz))" 0 14 (fontified nil) 14 15 (fontified nil)) :barf
+ #("(foo bar) (baz)" 0 8 (fontified nil) 8 9 (fontified nil) 9 15
+   (fontified nil))
+ :puni t :wk t)
