@@ -90,6 +90,9 @@ in
 
   environment.systemPackages = [ angelic-angel ];
 
+  # glanty-watch (coma) が tweets.jsonl を読めるようにする。cookie を含む toml は 0600 のまま。
+  users.users.coma.extraGroups = [ "angelic-angel" ];
+
   systemd.services.tweet-sink = {
     description = "Append webhook payloads to JSONL";
     wantedBy = [ "multi-user.target" ];
@@ -97,6 +100,7 @@ in
       ExecStart = sink;
       User = "angelic-angel";
       StateDirectory = "angelic-angel";
+      StateDirectoryMode = "0750";
       Restart = "on-failure";
       ProtectSystem = "strict";
       ReadWritePaths = [ stateDir ];
@@ -134,7 +138,7 @@ in
       ExecStart = "${angelic-angel}/bin/angelic-angel -c ${stateDir}/angelic-angel.toml listen";
       User = "angelic-angel";
       StateDirectory = "angelic-angel";
-      StateDirectoryMode = "0700";
+      StateDirectoryMode = "0750";
       Restart = "always";
       RestartSec = 30;
       ProtectSystem = "strict";
