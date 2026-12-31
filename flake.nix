@@ -12,6 +12,12 @@
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
     nixos-hardware.url = "github:NixOS/nixos-hardware/master";
 
+    # orangepi5 の glanty 用 VM サンドボックス (orangepi5/microvm.nix)。
+    microvm = {
+      url = "github:microvm-nix/microvm.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     chaotic.url = "github:chaotic-cx/nyx/nyxpkgs-unstable";
 
     home-manager = {
@@ -68,7 +74,18 @@
     };
 
     gleam-overlay.url = "github:Comamoca/gleam-overlay";
+    # Nostr リレー。orangepi5 で relay.comamoca.dev として動かす (orangepi5/tasuki.nix)。
+    # nixpkgs は合わせない: tasuki 側の flake.lock で固定した gleam2nix / bun で
+    # ビルドが通ることを確認しているため。
+    tasuki.url = "github:Comamoca/tasuki";
     llm-agents.url = "github:numtide/llm-agents.nix";
+    # TAKT。上流の flake.nix が npmDepsHash をリリース検査で管理しているので、
+    # pkgs/takt (bun install 前提で、上流に bun.lock が無くなり通らない) をやめて
+    # 上流のパッケージをそのまま使う。リリースタグで固定する。
+    takt = {
+      url = "github:nrslib/takt/v0.80.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     go-overlay.url = "github:purpleclay/go-overlay";
     deploy-rs.url = "github:serokell/deploy-rs";
     hermes-agent.url = "github:NousResearch/hermes-agent";
@@ -106,6 +123,11 @@
     hunk = {
       url = "github:modem-dev/hunk";
       inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    weave-router = {
+      url = "github:weave-os/router/router-v0.2.28";
+      flake = false;
     };
 
     # main の vendorHash が go.mod と同期切れしている (2026-08-24 時点) ため
@@ -223,6 +245,9 @@
         })
         inputs.gleam-overlay.overlays.default
         inputs.llm-agents.overlays.shared-nixpkgs
+        (final: prev: {
+          takt = inputs.takt.packages.${final.stdenv.hostPlatform.system}.default;
+        })
         inputs.go-overlay.overlays.default
         # inputs.quickshell.overlays.default  # dmsバンドル版と競合するため無効化
         # openldap のフラッキーなテストをスキップ (bottles の依存)。
