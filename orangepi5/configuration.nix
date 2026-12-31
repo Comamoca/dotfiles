@@ -121,8 +121,6 @@ in
     ./image.nix
     # CLIProxyAPI (port 10443, OpenCode Go plugin 付き)。
     ./cliproxyapi.nix
-    # OmniRoute (rootless docker, port 20128)。
-    ./omniroute.nix
     # Ollama サーバー (coma の user service, 127.0.0.1:11434)。pi の ollama provider が使う。
     ./ollama.nix
     # glanty 用 VM サンドボックス (microvm.nix)。
@@ -369,6 +367,15 @@ in
     restartUnits = [ "glanty-telegram.service" "glanty-sandbox-prepare.service" ];
   };
 
+  # glanty の providers.json が Ollama Cloud を直接叩くためのキー。
+  # OmniRoute (orangepi5) は 2026-11-20 に停止・2027-01-01 に構成ごと廃止したが、
+  # キー自体は glanty の予備プロバイダーが使い続けるため sops の
+  # omniroute.yaml から配る (ファイル名は廃止前のまま)。
+  sops.secrets."OLLAMA_CLOUD_API_KEY" = {
+    sopsFile = ../secrets/orangepi5/omniroute.yaml;
+    owner = "coma";
+  };
+
   # glanty-agent が使う LLM プロバイダー。上から順に試し、2 番目以降は予備
   # (前のプロバイダーが接続不能・429・5xx のときだけ使う)。秘密は書かず、キーの
   # 置き場所 (環境変数名かファイル) だけを持つので /etc に置いてよい。
@@ -384,7 +391,7 @@ in
         api_key_env = "OPENAI_API_KEY";
       }
       {
-        # Ollama Cloud を直接叩く。キーは omniroute.nix の sops secret (coma 0400)。
+        # Ollama Cloud を直接叩く。キーは sops secret OLLAMA_CLOUD_API_KEY (coma 0400)。
         name = "ollama-cloud";
         base_url = "https://ollama.com/v1";
         model = "deepseek-v4.1-flash";

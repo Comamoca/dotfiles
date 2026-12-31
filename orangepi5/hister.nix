@@ -34,7 +34,7 @@ in
   systemd.services.hister.serviceConfig = {
     MemoryHigh = "500M";
     MemoryMax = "800M";
-    # 他サービス (omniroute, microvm) より先に OOM で落とされるようにする。
+    # 他サービス (microvm など) より先に OOM で落とされるようにする。
     OOMScoreAdjust = 300;
   };
 

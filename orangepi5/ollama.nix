@@ -13,7 +13,7 @@
 #   動くため ~/.ollama (ollama.com にサインイン済みの id_ed25519) を読めないから。
 #   user = "coma" にすると users.users.coma を system user として再定義してしまう。
 #   coma の user service なら既存のサインインと ~/.ollama/models をそのまま使える。
-# - linger (herdr.nix / omniroute.nix でも有効) により、ログインしていなくても起動時に立ち上がる。
+# - linger により、ログインしていなくても起動時に立ち上がる。
 # - listen は既定の 127.0.0.1:11434 のみ。firewall の変更は不要。
 {
   # `ollama launch` / `ollama signin` などの CLI を SSH から使えるようにする。

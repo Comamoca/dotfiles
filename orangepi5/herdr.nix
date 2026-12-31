@@ -12,7 +12,7 @@
 #   ソケットは XDG_RUNTIME_DIR ではなく ~/.config/herdr 配下に作られるので、
 #   coma の user service で動かせば SSH ログインした coma の `herdr` からも
 #   同じサーバーに attach できる。
-# - linger (omniroute.nix でも有効) により、ログインしていなくても起動時に立ち上がる。
+# - linger により、ログインしていなくても起動時に立ち上がる。
 # - 接続はクライアント側から SSH で行う:
 #     herdr --remote orangepi5          # 一時 attach
 #     herdr machine add orangepi5       # サイドバーに常設
