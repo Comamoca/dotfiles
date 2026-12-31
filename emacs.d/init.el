@@ -3120,9 +3120,16 @@ VALUE can be nil (skip), t (flag only), or a non-empty string (flag + value)."
 ;; 詳細と実測は emacs.d/site-lisp/my-lispm-omniroute.el。
 (leaf lispm-agent
   :commands (lispm lispm-resume lispm-switch lispm-ask-region)
+  :custom
+  ;; 既定は user-emacs-directory (/tmp/emacsd-{name}) 以下で、消える恐れがある。
+  ;; セッション・記憶・タスクを永続的な場所に置く。全デーモンで共有する。
+  ((lispm-directory . "~/.local/share/lispm/"))
   :config
   (require 'my-lispm-omniroute)
   (my/lispm-setup-backends)
+  ;; Elisp の実行 (eval_elisp / run_elisp など exec クラス) は承認なしで通す。
+  ;; write / shell / mcp / web は既定の ask のまま。
+  (lispm-set-default-permission 'exec 'auto)
   (lispm-mode-line-mode 1))
 
 (leaf dirvish)
