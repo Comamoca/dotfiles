@@ -410,6 +410,8 @@
                       pkgs = final;
                       src = inputs.herdr-transcripts;
                     };
+                    herdr-core = import ./pkgs/herdr-core { pkgs = final; };
+                    herdr-app = import ./pkgs/herdr-app { pkgs = final; };
                     hunk = inputs.hunk.packages.${system}.default;
                     kakehashi = inputs.kakehashi.packages.${system}.default;
                     # シェル補完の生成は v0.2.3 より後に上流へ入った。次のリリースに

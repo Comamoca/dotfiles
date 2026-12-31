@@ -1,7 +1,16 @@
 { pkgs }:
 let
-  takt = import ../pkgs/takt { inherit pkgs; };
   leaf = import ../pkgs/leaf { inherit pkgs; };
+
+  # TUI 起動の高速化を当てた作業ツリーの bin/takt を使う (経緯:
+  # https://gist.github.com/Comamoca/40d6544c38eda962a99b0cd26c045a96)。
+  # dist は作業ツリーで npm run build したものを読むので、ソースを変えたら
+  # ビルドし直す。upstream に入ったら pkgs.takt (flake input の takt) に戻す。
+  # npm は `takt install` が使うので PATH の最後に足す (上流パッケージと同じ)。
+  taktWorktree = pkgs.writeShellScriptBin "takt" ''
+    export PATH="$PATH:${pkgs.nodejs_24}/bin"
+    exec ${pkgs.nodejs_24}/bin/node /home/coma/.ghq/github.com/Comamoca/takt.feat-optimize-startup-speed/bin/takt "$@"
+  '';
 
   # python3.14-posthog 7.71.0 は mcp >= 2 で meta.broken = true かつテストも
   # 1 件落ちてビルドできない状態。aider-chat は posthog を直接 import しない
@@ -49,6 +58,8 @@ with pkgs;
   tmux
   herdr
   herdr-transcripts
+  herdr-core
+  herdr-app
   leaf
 
   # File managers
@@ -78,9 +89,13 @@ with pkgs;
   llm-agents.vix
   # llm-agents.codex は programs.codex.package (home.nix) 経由で入る
 
+  gws
+  google-cloud-sdk
+
   (import ../pkgs/terminal-browser { inherit pkgs; })
 
-  # takt
+  taktWorktree
   hunk
   forgejo-cli
+  git-town
 ]
