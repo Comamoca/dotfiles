@@ -94,7 +94,7 @@ api_key_env = "WEAVE_ROUTER_KEY"
 discover_models = false
 default_model = "weave/auto"
 
-# context/output は候補の最大値 (kimi-k3.1-pro) に合わせる。
+# context/output は候補の最大値 (auto) に合わせる。
 [[weave.models]]
 id = "auto"
 tier = "compaction"
@@ -131,22 +131,8 @@ max_output_tokens = 131072
 supports_thinking = true
 
 [[weave.models]]
-id = "z-ai/glm-5.3"
-tier = "strong"
-context_window = 1048576
-max_output_tokens = 131072
-supports_thinking = true
-
-[[weave.models]]
 id = "moonshotai/kimi-k2.7"
 tier = "strong"
 context_window = 262144
 max_output_tokens = 131072
-supports_thinking = true
-
-[[weave.models]]
-id = "moonshotai/kimi-k3.1-pro"
-tier = "strong"
-context_window = 1048576
-max_output_tokens = 1048576
 supports_thinking = true

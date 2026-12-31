@@ -32,9 +32,5 @@
             name: Qwen3.8 Flash
           - id: deepseek/deepseek-v4-pro-0813
             name: DeepSeek V4 Pro (0813)
-          - id: z-ai/glm-5.3
-            name: GLM 5.3
           - id: moonshotai/kimi-k2.7
             name: Kimi K2.7 Code
-          - id: moonshotai/kimi-k3.1-pro
-            name: Kimi K3.1 Pro
