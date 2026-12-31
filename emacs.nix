@@ -612,6 +612,7 @@ in
     embark-consult
     consult-ghq
     evil
+    general
 
     puni
     lispy

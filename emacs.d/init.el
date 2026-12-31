@@ -156,6 +156,10 @@ Do nothing at the beginning of a line, so lines are never joined."
 
 (leaf evil
   :require t
+  :init
+  ;; C-u を Vim と同じくスクロールアップに割り当てる。evil を読む前に設定する
+  ;; 必要があるので `:init' に置く。
+  (setq evil-want-C-u-scroll t)
   :bind ((:evil-normal-state-map
           ("C-j" . evil-scroll-down)
           ("C-k" . evil-scroll-up))
@@ -172,6 +176,65 @@ Do nothing at the beginning of a line, so lines are never joined."
   :config
   (setq aw-keys '(?a ?s ?d ?f ?h ?j ?k ?l)))
 
+;; ================================================
+;; Evil のリーダーキー (general.el)
+;; ================================================
+;; `general-create-definer' で SPC リーダーを定義する。`:prefix' はキー列を
+;; 前方連結するだけで独立したプレフィックスキーマップを作らないので、既存の
+;; SPC バインディングはそのまま残る。
+(require 'general)
+
+(general-evil-setup t)
+
+;; Normal / Visual state のリーダー。
+(general-create-definer my/leader-keys
+  :states '(normal visual)
+  :prefix "SPC")
+
+;; それ以外の state 用のリーダー。evil の state map に無いキーは global map が
+;; 使われるので、M-SPC を global map に置くと Insert / Emacs state でも引ける。
+(general-create-definer my/global-leader-keys
+  :keymaps 'global
+  :prefix "M-SPC"
+  ;; M-SPC は `cycle-spacing' に割り当てられていて、そのままでは長いキー列を
+  ;; 定義できない。明示的にプレフィックスコマンドにして置き換える。
+  :prefix-command 'my/global-leader-prefix-command)
+
+;; Puni (構造編集)。puni 自体の有効化は下の puni の leaf で行う。
+(my/leader-keys
+  "p"  '(:ignore t :which-key "puni")
+  "ps" '(puni-slurp-forward :which-key "slurp forward")
+  "pb" '(puni-barf-forward :which-key "barf forward")
+  "pS" '(puni-slurp-backward :which-key "slurp backward")
+  "pB" '(puni-barf-backward :which-key "barf backward")
+  "pu" '(puni-splice :which-key "splice")
+  "px" '(puni-split :which-key "split")
+  "pt" '(puni-transpose :which-key "transpose")
+  "pr" '(puni-raise :which-key "raise")
+  "pw" '(puni-wrap-round :which-key "wrap round")
+  "pc" '(puni-wrap-curly :which-key "wrap curly"))
+
+(my/global-leader-keys
+  "p"  '(:ignore t :which-key "puni")
+  "ps" '(puni-slurp-forward :which-key "slurp forward")
+  "pb" '(puni-barf-forward :which-key "barf forward")
+  "pS" '(puni-slurp-backward :which-key "slurp backward")
+  "pB" '(puni-barf-backward :which-key "barf backward")
+  "pu" '(puni-splice :which-key "splice")
+  "px" '(puni-split :which-key "split")
+  "pt" '(puni-transpose :which-key "transpose")
+  "pr" '(puni-raise :which-key "raise")
+  "pw" '(puni-wrap-round :which-key "wrap round")
+  "pc" '(puni-wrap-curly :which-key "wrap curly"))
+
+;; Insert state からも構造編集できるようにする。
+(general-define-key
+  :states 'insert
+  "M-]" #'puni-slurp-forward
+  "M-[" #'puni-barf-forward
+  "C-c (" #'puni-wrap-round
+  "C-c {" #'puni-wrap-curly)
+
 ;; Structured editing 
 (leaf puni
   :bind (("C--" . puni-expand-region)
@@ -182,6 +245,14 @@ Do nothing at the beginning of a line, so lines are never joined."
           ("C-n" . puni-barf-forward)))
   :init
   (puni-global-mode))
+
+;; プレフィックスキーの候補表示
+;; `after-init-hook' だと init.el を読み直したときに有効にならないので、
+;; ロード直後に自分で有効にする。
+(leaf which-key
+  :require t
+  :config
+  (which-key-mode 1))
 
 ;; Indent guides
 (leaf highlight-indent-guides)

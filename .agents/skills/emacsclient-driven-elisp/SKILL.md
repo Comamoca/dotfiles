@@ -234,4 +234,34 @@ home-manager switch --flake .#Home --impure
 Remind the user to run this (or the equivalent NixOS rebuild) after such a
 change.
 
+**switch を先に済ませてからデーモンを再起動する。** `~/.emacs.d/init.el` は
+out-of-store symlink なので編集はその場で見えるが、パッケージの load-path は
+世代の emacs ラッパに焼かれている。switch 前にデーモンを再起動すると
+`Cannot open load file: ... , general` のような `require` の失敗で init が落ち、
+`Restart=on-failure` で約 8 秒間隔の再起動ループになる (2027-01-01 実測)。
+ループに入ったら `systemctl --user stop emacs@coding` で止めてから switch し、
+新しい `emacs-daemon` を指すことを `systemctl --user show emacs@coding -p ExecStart`
+で確かめてから start する。
+
+`emacs-main.service` は `%h/.local/libexec/emacs-daemon` を経由するので、switch
+後に `systemctl --user restart emacs-main` すれば新しい世代の emacs を拾う。
+
 Then restart the Emacs daemon or reload its configuration as needed.
+
+## Keymap layout (Evil + general.el + Puni)
+
+`emacs.d/init.el` の "Evil のリーダーキー (general.el)" 節がすべての定義。
+
+| 対象 | 結果 |
+| ---- | ---- |
+| `my/leader-keys` | `SPC` (normal / visual)。既存の `SPC` バインディングは残る |
+| `my/global-leader-keys` | `M-SPC` (global map)。もと `cycle-spacing` だった |
+| `SPC p s b S B u x t r w c` | Puni の各コマンド |
+| Insert state | `M-]` slurp, `M-[` barf, `C-c (` wrap round, `C-c {` wrap curly |
+
+- Puni は `puni-global-mode` で全バッファ有効 (`prog-mode-hook` 版と同じ狙い)。
+- `which-key-mode` はこの Emacs (32.0.50) では既定 nil。`leaf which-key` の
+  `:config` で明示的に有効にしている。`after-init-hook` に置くと init.el を
+  `load-file` で読み直したときに有効にならないので使わない。
+- `evil-want-C-u-scroll` は `leaf evil` の `:init` に置く (展開順は `:init` →
+  `require` → `:config`)。evil を読み直すまで効かないので再起動が必要。
