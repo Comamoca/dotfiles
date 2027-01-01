@@ -1,6 +1,6 @@
 ---
 name: dotfiles-agent-clients
-description: Comamoca/dotfiles で AI エージェントのクライアント設定を変える前に読む。oh-my-openagent (config/omo/omo.jsonc) のモデル変更、DeepSeek Harness (dsh) の権限モード、omniroute-combos が生成する opencode / vix / droid / jcode のモデル一覧 (手で編集してはいけない) を扱う。
+description: Comamoca/dotfiles で AI エージェントのクライアント設定を変える前に読む。oh-my-openagent (config/omo/omo.jsonc) のモデル変更、DeepSeek Harness (dsh) の権限モード、omniroute-combos が生成する opencode / vix / droid / jcode のモデル一覧 (手で編集してはいけない)、jcode の C-y fallback (fallback_switch) の決まり方を扱う。
 ---
 
 # エージェントのクライアント設定
@@ -173,6 +173,34 @@ Fireworks 429 を理由に failover が走ってターンが失敗する。実�
 ollama.com へのリクエストは 1 度も送られない (`22:12` のログで確認)。
 ピンの消し方は `docs/jcode-default-model.md` の
 `jcode server reload --force`。
+
+## jcode の C-y fallback (`fallback_switch`) の決まり方
+
+- `keybindings.fallback_switch` (既定 `ctrl+y`) は「エラー後の fallback offer を
+  受けて resend する」キー。offer は例えば
+  `↪ Press Ctrl+Y to switch to deepseek-v4.1-flash via api key (opencode-go-deepseek) and resend.`
+- **fallback 先のモデルを指定する設定キーは無い** (`[provider]` に fallback model の
+  項目は無い)。候補は `~/.jcode/account-pool.json` の auto-switch pool のメンバーで、
+  その中の経路を jcode が `rank_fallback_routes` (安い経路を優先) で選ぶ。
+  プロバイダの既定モデルや直前に使ったモデルではない。
+- 実測 (2027-01-01、Claude が usage exhausted の状態で offer を再現):
+  - pool `["claude:claude-1","ollama"]` → `qwen2.5-coder:1.5b (Ollama)`
+  - pool `["claude:claude-1","opencode-go"]` → `gpt-5.6-luna (OpenCode Go)`
+    (組み込みの opencode-go を pool に入れても最安のモデルが勝ち、
+    deepseek-v4.1-flash にはならない)
+  - pool `["claude:claude-1"]` → `gpt-5.6-pro[web] via chatgpt-web (OpenAI)`
+- 特定モデルに固定するには、そのモデルだけを露出する named provider profile を作って
+  pool に入れる。`~/.jcode/config.toml` の `[providers.opencode-go-deepseek]` が
+  opencode-go の deepseek-v4.1-flash 用 (`base_url = https://opencode.ai/zen/go/v1`、
+  `api_key_env = OPENCODE_GO_API_KEY`、`models = [deepseek-v4.1-flash]`、
+  `model_catalog = false`)。pool は
+  `members: ["claude:claude-1","opencode-go-deepseek","ollama"]` と
+  `priorities: {"claude:claude-1":0,"opencode-go-deepseek":1,"ollama":2}` で、
+  これで offer が deepseek-v4.1-flash になる (ollama はより下位なので選ばれない)。
+- 確認方法: 別端末で `tmux -L jcodetest new-session -d -s t -x 200 -y 50 jcode` を
+  立て、`hi` を送って `↪ Press Ctrl+Y to switch to ...` を読む。Claude が
+  usage exhausted なら消費なしで offer だけ再現できる。offer はクライアントが
+  pool を読み直すので、`account-pool.json` の変更は新規クライアントから効く。
 
 ## jcode の計画 → 実装フロー
 
