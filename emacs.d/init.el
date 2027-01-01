@@ -1302,6 +1302,11 @@ The result is saved only if the buffer had no unsaved edits."
   (global-set-key (kbd "C-x C-j") 'skk-mode)
   (global-set-key (kbd "<henkan>") 'skk-kakutei)
   (global-set-key (kbd "<muhenkan>") 'skk-latin-mode)
+  ;; 変換中 (▽/▼) の C-j は確定だけ行い、改行しない。
+  ;; `skk-kakutei-key' は 1 キーしか持てないので C-j は個別に束縛する。
+  ;; 束縛しないと C-j はモードの newline-and-indent に落ち、ddskk の advice が
+  ;; 確定はするものの改行も入れてしまう。
+  (define-key skk-j-mode-map (kbd "C-j") #'skk-kakutei)
   ;; evil の insert state で C-k = かな入力、C-l = 英数入力。
   ;; normal state の C-l は consult-line（consult の leaf で定義）。
   ;; normal state の C-k は evil-scroll-up なので SKK は有効化しない。
