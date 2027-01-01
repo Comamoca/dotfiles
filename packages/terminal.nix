@@ -74,6 +74,10 @@ with pkgs;
   llm-agents.claude-code
   llm-agents.opencode
   llm-agents.oh-my-opencode
+  # OmO Native (`omo` コマンド)。opencode 2 では oh-my-openagent プラグインの
+  # agents / tools / hooks が動かない ("OpenCode 2 support is limited") ため、
+  # omo はプラグインではなく単体ハーネスとして使う。
+  llm-agents.omo-ai
   llm-agents.gemini-cli
   llm-agents.crush
   llm-agents.bernstein

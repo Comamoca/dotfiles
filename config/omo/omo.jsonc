@@ -302,5 +302,185 @@
 
   "_migrations": [
     "2026-07-opencode-config-unification"
-  ]
+  ],
+  "[native]": {
+    "model_profile": "weave/auto",
+    "categories": {
+      "artistry": {
+        "models": [
+          "weave/auto",
+          {
+            "model": "weave/z-ai/glm-5.3-flash"
+          },
+          {
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
+          }
+        ],
+        "reasoning": "max"
+      },
+      "deep": {
+        "models": [
+          "weave/auto",
+          {
+            "model": "weave/z-ai/glm-5.3-flash"
+          },
+          {
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
+          }
+        ],
+        "reasoning": "high"
+      },
+      "quick": {
+        "models": [
+          "weave/auto",
+          {
+            "model": "weave/z-ai/glm-5.3-flash"
+          },
+          {
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
+          }
+        ]
+      },
+      "ultrabrain": {
+        "models": [
+          "weave/auto",
+          {
+            "model": "weave/z-ai/glm-5.3-flash"
+          },
+          {
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
+          }
+        ],
+        "reasoning": "max"
+      },
+      "unspecified-high": {
+        "models": [
+          "weave/auto",
+          {
+            "model": "weave/z-ai/glm-5.3-flash"
+          },
+          {
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
+          }
+        ],
+        "reasoning": "max"
+      },
+      "unspecified-low": {
+        "models": [
+          "weave/auto",
+          {
+            "model": "weave/z-ai/glm-5.3-flash"
+          },
+          {
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
+          }
+        ]
+      },
+      "visual-engineering": {
+        "models": [
+          "weave/auto",
+          {
+            "model": "weave/z-ai/glm-5.3-flash"
+          },
+          {
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
+          }
+        ],
+        "reasoning": "max"
+      },
+      "writing": {
+        "models": [
+          "weave/auto",
+          {
+            "model": "weave/z-ai/glm-5.3-flash"
+          },
+          {
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
+          }
+        ]
+      }
+    },
+    "agents": {
+      "explore": {
+        "models": [
+          "weave/auto",
+          {
+            "model": "weave/z-ai/glm-5.3-flash"
+          },
+          {
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
+          }
+        ]
+      },
+      "librarian": {
+        "models": [
+          "weave/auto",
+          {
+            "model": "weave/z-ai/glm-5.3-flash"
+          },
+          {
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
+          }
+        ]
+      },
+      "plan-consultant": {
+        "models": [
+          "weave/auto",
+          {
+            "model": "weave/z-ai/glm-5.3-flash"
+          },
+          {
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
+          }
+        ]
+      },
+      "plan-reviewer": {
+        "models": [
+          "weave/auto",
+          {
+            "model": "weave/z-ai/glm-5.3-flash"
+          },
+          {
+            "model": "weave/qwen/qwen3.8-flash"
+          },
+          {
+            "model": "omniroute/opencode-go/deepseek-v4.1-flash"
+          }
+        ]
+      }
+    }
+  }
 }
