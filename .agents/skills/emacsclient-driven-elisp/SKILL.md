@@ -265,3 +265,14 @@ Then restart the Emacs daemon or reload its configuration as needed.
   `load-file` で読み直したときに有効にならないので使わない。
 - `evil-want-C-u-scroll` は `leaf evil` の `:init` に置く (展開順は `:init` →
   `require` → `:config`)。evil を読み直すまで効かないので再起動が必要。
+
+## ddskk の確定キー
+
+- `skk-kakutei-key` は 1 キーしか持てない (`"\C-k"` にしてある)。別のキーも
+  確定にしたいときは `skk-j-mode-map` に個別に `define-key` する。
+  変換中 (▽/▼) の `C-j` は `(define-key skk-j-mode-map (kbd "C-j") #'skk-kakutei)`
+  で確定のみ (改行しない)。
+- evil の insert state map は `C-j` を束縛していないので、`skk-j-mode-map` の
+  束縛がそのまま効く。束縛しないと `C-j` はモードの `newline-and-indent` に落ち、
+  ddskk の advice が確定はするが改行も入る。
+- `minibuffer-local-map` などでは `C-j` は `exit-minibuffer` なので触らない。
